@@ -77,3 +77,36 @@ The core conclusions hold up: thin receiver plus agents on Actions runners, gith
 - **Webhook delivery history window.** When recommending "list deliveries and redeliver on startup", note that GitHub keeps delivery history for only a limited window (3 days on current docs). A Render service asleep longer than that cannot recover missed events.
 - **Agent SDK Node version.** The TS Agent SDK requires Node ≥18.14 and the Python SDK requires Python ≥3.10, so both are compatible with every option; one sentence would close the loop.
 - Table row 1 cites `ActionAuthStrategy` from the docs landing page. Cite the auth or usage page instead (the landing page does not mention it).
+
+## Re-review (2026-12-05, revised report)
+
+**Final verdict: APPROVED.** I read the whole revised report. All 9 required changes are applied correctly, and the revision adds no factual errors. One wording inconsistency and two citation nits remain. None of them changes a rating or a recommendation, so they do not block sign-off.
+
+### Required changes
+
+| # | Required change | Where | Status |
+|---|---|---|---|
+| 1 | githubkit release count | Table row 1: "16 releases in 2026 (0.14.2 → 0.17.1, including 3 minor bumps)" | Applied |
+| 2 | `workflow_dispatch` limit 25 and `workflow_run_id` | Architecture section, with changelog and REST citations. No leftover "10 inputs" anywhere | Applied |
+| 3 | Probot localhost default since v14.0 | Table row 3 | Applied |
+| 4 | OpenRouter framing, `ANTHROPIC_AUTH_TOKEN`, empty `ANTHROPIC_API_KEY` | Assumption 7 and the agent-runner paragraph | Applied |
+| 5 | Oracle rating consistent with the scale | All five Oracle cells are "OK (ARM64, self-managed; idle reclamation, capacity)". The legend's "OK" now includes "ongoing operator effort", and the paragraph after the table explains it. Legend, table and hosting section agree | Applied |
+| 6 | No off-scale rating | "Good+" removed; option 2's Actions edge is explained in prose only | Applied |
+| 7 | Script-injection guidance | Security section: `${{ github.event.* }}` → `env:` or `GITHUB_EVENT_PATH`, with a Security Lab citation | Applied |
+| 8 | Permission API as the primary gate | Security section: `GET …/collaborators/{username}/permission` returning write, maintain or admin; `author_association` only as a pre-filter. I confirmed that claude-code-action really does this: it calls `octokit.repos.getCollaboratorPermissionLevel` in `src/github/validation/permissions.ts` | Applied |
+| 9 | SHA pinning; opencode V1 still being released | Agent-runner paragraph | Applied |
+
+### New claims added in the revision, checked
+
+| Claim | Finding | Source | Status |
+|---|---|---|---|
+| `repository_dispatch` needs `contents: write`; `workflow_dispatch` needs `actions: write` | GitHub App permissions page lists `POST /repos/{o}/{r}/dispatches` under Contents (write) and workflow dispatches under Actions (write) | https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps | CONFIRMED |
+| Cloudflare Workers Free: 100,000 requests/day, 10 ms CPU per request | Matches Cloudflare's limits page | https://developers.cloudflare.com/workers/platform/limits/ | CONFIRMED |
+| GitHub keeps webhook delivery history for about 3 days | Matches current GitHub docs (via search) | GitHub Docs "viewing webhook deliveries" | CONFIRMED |
+| "Independent review" section: 34 checked, 26 confirmed, 2 confirmed by secondary sources only, 4 corrected, 2 unverifiable | Matches this review's table | this file | CONFIRMED |
+
+### Remaining issues (non-blocking)
+
+1. **Wording inconsistency in the Conclusion.** The last paragraph says "build the author-association and SHA-pinning guards now". After change 8, the primary guard is the collaborator-permission check, and `author_association` is only a pre-filter. Suggested text: "build the permission-check and SHA-pinning guards now".
+2. **Citation nit.** The Cloudflare Workers limits cite a secondary blog (flaviocopes). Cite https://developers.cloudflare.com/workers/platform/limits/ instead. The figures themselves are correct.
+3. **Citation nit.** The `contents: write` / `actions: write` sentence has no citation. Add https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps.
