@@ -865,11 +865,33 @@ To verify before or at the start of implementation:
 - S5. How opencode resolves an `ask`-level permission in `opencode run`, and
     whether the managed config fully blocks project plugins.
 
+### Spike results (2026-12-06)
+
+Run in this repository (private at the time) with a temporary
+`workflow_dispatch` workflow shaped like the stub, dispatched through the REST
+API with a user token.
+
+| Spike | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1    | **Open.** Needs a registered App with a webhook endpoint.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| S2    | **Partly confirmed.** With `contents`, `pull-requests` and `issues` set to `read`, the run fetched `refs/pull/<n>/head`, got the same SHA the API reports, and read the PR, its files and its comments. Tested on a same-repository PR; a fork PR is still untested.                                                                                                                                                                                          |
+| S3    | **Open for public repositories.** On a private repository a non-collaborator gets `200` with `permission: "none"` and an empty `role_name`, not `404`. `role_from_api` maps that to no access.                                                                                                                                                                                                                                                                |
+| S4    | **Confirmed.** The dispatch call returns `204` with no body by default; `200` with `workflow_run_id` under `2022-11-28` with `return_run_details: true`; and `200` with `workflow_run_id` under `2026-03-10` with no extra field. githubkit 0.17.1 defaults to `2026-03-10`, where `create_workflow_dispatch` is typed to return the run details. Checked against the live REST API and githubkit's signatures; a live call through githubkit is still to do. |
+| S5    | **Open.** Needs opencode and a model key.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+Also observed: the run's `name` and `display_title` both carry the `run-name`
+(`rebot <tag>`), `path` and `event` are as section 5.4 expects, and
+`triggering_actor` is whoever's token dispatched the run. Runs started within
+a second and finished in about 8 seconds, well inside assumption A3.
+
 Open questions:
 
 - Q1. `@rebot` may not autocomplete in GitHub's mention picker; the App slug
     may be taken; and if a user account with the same name exists, every command
     would notify that person. The mention name is configurable and is chosen
     after checking all three.
+- Q3. This repository is private, and A1 assumes public target repositories.
+    Runs here count against the account's Actions allowance, and the reusable
+    workflow must be public (or shared) before other repositories can call it.
 - Q2. Northflank Sandbox's free CPU and RAM are unpublished; the frontend's
     footprint (about 50–70 MB) should fit, but this is unmeasured there.
