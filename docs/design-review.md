@@ -220,3 +220,125 @@ Beyond these checks:
 - **S9. Provider matrix.** Spell out how each `(agent, provider)` pair maps to environment variables and config. Example: Claude Code + OpenRouter needs `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and an empty `ANTHROPIC_API_KEY`, and supports only Claude models. Reject unsupported pairs at config validation time.
 - **S10. Artifacts.** Use `retention-days: 1`, handle `410 Gone`, and make sure the 302 download does not forward `Authorization` to the blob host.
 - **S11. Tests.** Add security regression fixtures for RC1–RC4 (malicious PR, forged `result.json`, forged tag via manual dispatch, out-of-order `workflow_run` events) to §12.
+
+---
+
+# Re-review 2 (design revision 2)
+
+Reviewer: same independent reviewer. Date: 2026-12-06. I read revision 2 in full, not as a diff against revision 1. I checked new claims against the same primary sources, plus the Claude Code skills docs and the GitHub REST description.
+
+## Verdict
+
+**APPROVED WITH REQUIRED CHANGES**, and the remaining changes are small.
+
+Revision 2 applies RC1–RC10 properly. The architecture is now sound and the port really is platform-neutral. The executor protocol, `OutcomeSink`, `ExecutionPolicy` and `SecretSource` mean `local` and `remote` need no code changes in the frontend pipeline.
+
+Seven issues remain. Three of them are in parts that revision 2 itself introduced or extended:
+
+- recovery of a job that was acknowledged but never submitted;
+- the timeout rule, which can discard real results;
+- gaps in the agent sandbox around nested skills and the workspace layout.
+
+The other four are smaller: two authorization contradictions, a cost control with no mechanism, and one wording contradiction about where the key lives. None needs a structural change. Once N1–N7 below are applied, I would approve without further review.
+
+## Status of review-1 required changes
+
+| RC | Topic | Status | Notes |
+|---|---|---|---|
+| RC1 | Agents must not load project config from the PR | **Partially applied** | Strong overall: `--restricted --tools … --strict-mcp-config`, a managed opencode config, pre-computed inputs and an acceptance test. Remaining: nested config (skills in subdirectories), "restore from `base_sha`", and a workspace-layout contradiction. See N3. |
+| RC2 | Redact the model key from results | **Applied, with a contradiction** | Redaction and fail-closed behaviour are correct. "Never the worker's own [environment]" contradicts both the redaction step, which needs the key, and the Actions wiring. See N7. |
+| RC3 | `cache-mode: none` | **Applied** | Workflow level plus the tool job. Setting it at job level on the agent job too costs nothing (O3). |
+| RC4 | Untrusted run/artifact/correlation | **Applied** | The 5.4 checks are complete and cheap-first. `triggering_actor` alone defeats forged manual dispatches. `Result` now carries only `job_id`. Sanitising covers mentions, cross-references, HTML and the marker. |
+| RC5 | A4 and correlation by tag | **Applied** | A4 is correct and the API version is pinned. The tag is the primary key and the run id is secondary. |
+| RC6 | Recovery and lost requests | **Partially applied** | (a) runs-based sweep, (b) periodic sweep and (d) `recover()` per executor are done. (c) is mostly done: acknowledgement before `200`, idempotency on the trigger id, startup redelivery. Two gaps: a `queued` comment with no run cannot be found by listing runs, although §4.4 and §6.2 depend on it, and redelivery runs only at startup. See N1. |
+| RC7 | Serialised, monotonic comment updates | **Applied** | The lock, read-modify-write, monotonic rule, field merge and single replica (N6, A2) are all there. The new timeout rule interacts badly with "terminal is never left". See N2. |
+| RC8 | Single host by configuration | **Applied, one ambiguity** | Launcher template, refusal by default, per-job scoped token, `SecretSource` and `ExecutionPolicy` are all present. It is unclear whether the environment allowlist also applies in plain-subprocess mode. See N7. |
+| RC9 | Permission model | **Partially applied** | `role_name`, the `triage` floor, no pre-filter and reaction-only rejection are done. Mapping a custom role to its base role is not implementable as stated. Inline commands defaulting to `read` contradicts the anti-spam claim and lets anyone `cancel`. See N4 and N5. |
+| RC10 | Actions details | **Applied** | Covers the 8 KB `ask` cap and the 60,000-character envelope assertion, the per-command and per-`ask` concurrency groups, the Actions-policy step in the setup reply, the stub read permissions plus spike S2, and the fork-head fetch and verify. |
+
+Optional suggestions S1–S11 from review 1 are all reflected. S1 became `ingress`/`OutcomeSink` and S2 became the N/N−1 policy.
+
+## New required changes
+
+### N1. A `queued` comment with no run cannot be found, and redelivery runs only at startup
+
+**Defect.**
+
+- **Queued with no run.** §4.4 and §6.2 say that if the process dies between acknowledgement (step 6) and submit (step 7), "the sweep finds it [`queued`, no run] and re-submits or fails it". The Actions `recover()` (§6.5) enumerates *runs* of `rebot.yml`. A job that was never dispatched has no run, so it can never be found that way. The frontend had already returned `200` in that window, so GitHub records success and webhook redelivery will not help either. The request is lost silently, which violates G2.
+- **"Re-submitted once" has no stateless record.** There is nowhere to store how many times a job has been submitted.
+- **No run id does not mean no run.** A crash after dispatch but before the run-id merge also leaves `run=-`. A naive re-submit would run the job twice.
+- **Startup-only redelivery.** Failed-delivery redelivery runs only at startup. A delivery that fails while the process is up is never retried until the next deploy. Examples: a `5xx` from an exception in parse, authorize or acknowledge, or a GitHub API error during acknowledgement.
+
+**Fix.**
+
+1. **Enumerate status comments, not only runs.** Per repository, call `GET /repos/{owner}/{repo}/issues/comments?since=<now-48h>&sort=updated`. This lists issue and PR comments repo-wide and needs Issues (read), which the App has. Keep the comments authored by the App whose marker is non-terminal, and join them with the run list by the job id parsed from `display_title`.
+2. **Re-submit only when it is safe.** Re-submit only if no run carries that job id. Record the attempt in the marker (`attempt=1`), and mark the job `failed` when `attempt` reaches the cap.
+3. **Move redelivery into the periodic loop.** Run the failed-delivery redelivery in the same periodic `recover` loop, not only at startup. Skip deliveries whose GUID already has a redelivery attempt in the list (the deliveries list marks `redelivery: true`), so a permanently failing delivery is not retried forever.
+
+Alternative to (1)–(2): also perform `submit` before returning `200`. Dispatch is one API call and fits in the 10 s budget. A crash then shows up as a failed delivery, and the idempotent acknowledgement can complete a `queued`, `run=-` job on redelivery. You still need the run-list check before re-dispatching.
+
+### N2. The timeout rule can fail live jobs, and the monotonic rule then discards their real result
+
+**Defect.** §6.5 marks a non-terminal comment `failed` once it is "older than the command's `timeout-minutes` plus a margin". Comment age includes time before the job starts: time pending in the concurrency group (a second `review` waits for the first) and runner queue time. GitHub's job `timeout-minutes` covers only execution. A deep review with a 30-minute timeout that waited 25 minutes behind another review will be marked `failed` while it is still running. When it completes, §6.4's rule ("a terminal state is never left") discards the real result.
+
+**Fix.** Apply the age-based timeout only when the executor finds **no live run** for the job, meaning no run carries the job id, or the run completed without an accepted outcome. While a run exists and is `queued` or `in_progress`, rely on the run's own `timeout-minutes` and on GitHub's limit for queued jobs. Express this as part of `recover()` ("is this job still alive?") rather than as a frontend rule, so `local` can apply the same logic using pid or container liveness.
+
+### N3. Close the remaining agent-sandbox gaps
+
+**Defects.**
+
+- **(a) Nested skills.** The deletion list in §4.10 covers only top-level paths. Claude Code also loads `.claude/skills/` from **subdirectories**, lazily, the first time it reads a file there. A review reads files everywhere. Skills can declare `hooks`, `allowed-tools`, and `` !`command` `` shell injection that runs when the skill renders. Claude Code applies a project skill's `allowed-tools` "even in a `-p` run in a folder you've never trusted" (https://code.claude.com/docs/en/skills). `--restricted` documents that it ignores project *settings*, not that it ignores skills. The acceptance fixture also places its payloads only at the repository root, so it would not catch this.
+- **(b) Restoring from the base branch.** "Delete … **or restore from `base_sha`**" would bring back the default branch's hooks, plugins and MCP servers. Those are trusted code, but they would still run commands in the job that holds the key, which contradicts §4.8 ("no kind has both the key and code execution").
+- **(c) Workspace layout contradiction.** The inputs are "plain files outside the checkout". `--restricted` "confines file tools to the working directories". opencode runs "with its working directory outside the checkout" while `external_directory` is denied. Taken literally, opencode cannot read the checkout, and Claude Code cannot read the inputs.
+
+**Fix.**
+
+- **Layout.** Use one layout for both agents: `/work/src` (the checkout) and `/work/inputs` (diff, log, metadata), with the agent's cwd set to `/work`. opencode's upward config discovery from `/work` then never sees `src/opencode.json`. Claude Code's working directory covers both.
+- **Delete recursively, never restore.** Delete every `.claude/`, `.mcp.json`, `opencode.json*`, `.opencode/`, `CLAUDE.md`, `CLAUDE.local.md` and `AGENTS.md` anywhere under `/work/src` before the agent starts.
+- **Claude Code flags and settings.** Add `--disable-slash-commands` ("disable all skills and commands for this session", in the CLI reference). Put `"disableSkillShellExecution": true` in the worker-owned `--settings` file.
+- **opencode.** Add `skill: deny` to the managed opencode config.
+- **Acceptance fixture.** Add nested copies, for example `pkg/.claude/skills/x/SKILL.md` with a hook and a `!` command, and `pkg/.opencode/` with a plugin.
+
+### N4. The `read` default for inline commands contradicts §4.3
+
+**Defect.** §4.3 sets "inline commands default to `read`" and also says "strangers cannot make the bot post". On a public repository `read` is effectively everyone; §4.3 says so itself, and S3 leaves the API behaviour open. So any stranger can make the bot post with `@rebot help` or `@rebot status`. Worse, any stranger can `@rebot cancel` other people's jobs.
+
+**Fix.**
+
+- `cancel` requires that the commenter is the job's `requester` or has `write` or above.
+- `help` and `status` default to `triage`. Below that, give a reaction only, as for other unauthorised commands.
+- Config may lower the role for `help`/`status` only if the anti-spam claim is reworded accordingly.
+
+### N5. Mapping a custom role to its base role is not implementable as stated
+
+**Defect.** §4.3: "A custom role maps to its base role." `role_name` returns the custom role's *name*. The REST description for api.github.com has no endpoint that resolves a custom repository role to its base role (only `/orgs/{org}/organization-roles…`), and the App holds no organization permissions. Custom repository roles are an Enterprise Cloud feature.
+
+**Fix.** If `role_name` is not one of the built-in role names, fall back to the legacy `permission` field (`admin`/`write`/`read`/`none`). This is conservative: a custom role based on `triage` is treated as `read` and stays below the heavy-command floor. Add a unit test for it.
+
+### N6. `limits.max_concurrent_jobs` has no mechanism
+
+**Defect.** §7 and §8 list a per-repository concurrent-job cap as a cost control, but no component enforces it. With no state, the frontend cannot count jobs unless the design says how.
+
+**Fix.** In step 5 of §4.4, before acknowledging, count the repository's non-terminal jobs. Actions: `GET …/actions/workflows/rebot.yml/runs?status=in_progress` plus `?status=queued`. `local`: the job directory. If the count is at or above the cap, reply "N jobs already running; try later" and do not queue. Document the cap as best-effort, because two concurrent requests can both pass the check.
+
+### N7. Fix the contradiction about where the key lives, and apply the environment allowlist in subprocess mode
+
+**Defect.**
+
+- **Key location.** §4.9 says "the model key is placed only in the agent subprocess's environment, never the worker's own". But step 4 (redaction) needs the key's value, and in Actions the secret necessarily reaches the worker step through `env:` (§4.11: "the worker reads it from its environment").
+- **Subprocess mode.** §9.2 states the environment allowlist ("never inherits the frontend's environment, which holds the App private key") only under the *launcher* bullet. In plain-subprocess mode, agent jobs still run without a launcher, and as written they could inherit the frontend environment.
+
+**Fix.**
+
+- Reword §4.9: "the worker reads the key once, removes it from `os.environ`, keeps it in memory for redaction, and passes it only to the agent subprocess's environment. Tool-kind handlers never receive it."
+- State that the `ExecutionPolicy` environment allowlist applies to every local mode, launcher or plain subprocess.
+
+## Optional (revision 2)
+
+- **O1.** Serialise acknowledgement per trigger comment id with the same in-process lock mechanism as §6.4. Without it, two concurrent deliveries of one event could both miss the marker and post twice. This is rare, but costs one line.
+- **O2.** The deliveries API filter `status=failure` covers only `status_code` 400–599. Deliveries that failed because the frontend was unreachable or timed out may not carry such a code (unverified). Filter client-side for anything that is not 2xx instead.
+- **O3.** Also set `cache-mode: none` at job level on the agent job. Whether a workflow-level `cache-mode` inside a *called* workflow applies to the caller's run is not documented, while the job-level setting clearly applies.
+- **O4.** Tell users that `lint`/`docs` results on PRs are advisory. PR code in the tool job can rewrite `result.json` to report "clean", and the 5.4 checks cannot detect that because the job id is visible to the run.
+- **O5.** Process `workflow_run` ingress after returning `200` (artifact download plus comment edit). The sweep already covers a crash in that window.
+- **O6.** State which commit a non-PR `ask` (on an issue) checks out: the default branch at `config_sha` is the natural choice.
+- **O7.** If the `local` launcher uses Docker from inside the frontend container, the Docker socket is root-equivalent on the host. Note this in §9.2, or suggest rootless Podman.

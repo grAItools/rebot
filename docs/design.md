@@ -1,6 +1,6 @@
 # rebot design
 
-Status: revision 2, after independent review 1 (`docs/design-review.md`) · 2026-12-06
+Status: revision 3, after independent reviews 1 and 2 (`docs/design-review.md`) · 2026-12-06
 
 rebot is a GitHub App that lets developers trigger development and review tasks
 (lint, docs build, PR risk evaluation, shallow and thorough reviews, free-form
@@ -56,7 +56,7 @@ versions rely on. Background research is in
   returns are untrusted.
 - A6. `workflow_run` webhooks are delivered to the App for runs the App itself
   dispatched. The docs do not state this explicitly; it is the first thing the
-  implementation spike verifies. If it fails, the periodic sweep (6.5) becomes
+  implementation spike verifies. If it fails, the periodic recovery loop (6.5) becomes
   the only completion path and its interval drops to about a minute.
 
 ## 3. Overview
@@ -153,21 +153,25 @@ executor, so adding a tier later needs no change to commands.
 Roles are ordered `none < read < triage < write < maintain < admin` and are
 computed from `role_name` in the collaborator-permission API response (the
 legacy `permission` field folds `maintain` into `write` and `triage` into
-`read`). A custom role maps to its base role. A 404 means `none`.
+`read`). When `role_name` is not one of the built-in roles (a custom role),
+the role falls back to the legacy `permission` value, which is conservative;
+the App cannot resolve a custom role to its base role. A 404 means `none`.
 
 - Heavy commands default to `write`. Config may change a command's minimum
   role, but never below `triage` for heavy commands: on a public repository
   `read` is effectively everyone, and a heavy command spends the repository
   owner's model key or runner time.
-- Inline commands default to `read`.
+- `help` and `status` default to `triage`, for the same reason: with `read`
+  any passer-by could make the bot post.
+- `cancel` requires being the job's requester, or `write` and above.
 - There is no `author_association` pre-filter. The API call is cheap and the
   association is misleading for private organisation members.
 - Limit of Actions mode: anyone with `write` can dispatch the stub by hand, so
   a minimum role above `write` is advisory there. The frontend ignores such
   runs (5.4), but the run itself still happens.
 
-An unauthorised commenter gets a 👎 reaction and no comment, so strangers
-cannot make the bot post.
+An unauthorised commenter gets a 👎 reaction and no comment, for every
+command including the inline ones, so strangers cannot make the bot post.
 
 ### 4.4 Frontend pipeline
 
@@ -180,15 +184,26 @@ Before returning 200 to GitHub (typically 1–3 s, well inside the 10 s limit):
 4. **Load config** from `.github/rebot.yml` on the default branch (section 7),
    recording the commit SHA it was read at. Cached briefly in memory.
 5. **Authorize** (4.3).
-6. **Acknowledge idempotently** (4.5).
+6. **Check the concurrency cap** (below).
+7. **Acknowledge idempotently** (4.5).
 
 After returning 200, as a background task:
 
-7. **Submit** the job to the executor selected for the command's tier.
-8. On submit failure, record a `failed` outcome through the OutcomeSink.
+8. **Submit** the job to the executor selected for the command's tier.
+9. On submit failure, record a `failed` outcome through the OutcomeSink.
 
-If the process dies between 6 and 7, the status comment exists in state
-`queued` with no run; the sweep (6.5) finds it and re-submits or fails it.
+If the process dies between 7 and 8, the status comment exists in state
+`queued` with no run; recovery (6.5) finds the comment and re-submits it.
+
+Events that executors consume (`workflow_run`) are verified, answered with
+200, and then handled in the background.
+
+**Concurrency cap.** `limits.max_concurrent_jobs` is enforced by asking the
+heavy-tier executor how many unfinished jobs the repository has
+(`Executor.active_jobs(repo)`: Actions lists `rebot.yml` runs that are queued
+or in progress; local counts its job directory). At or over the cap the bot
+replies "busy, try again later" and queues nothing. The check is best-effort:
+two commands arriving together can both pass.
 
 ### 4.5 Acknowledgement and status comment
 
@@ -201,14 +216,16 @@ comment and posts one **status comment**:
 The status comment is the job's record. It carries a hidden HTML marker:
 
 ```
-<!-- rebot:v1 job=<ulid> trigger=<comment id> state=queued exec=actions run=<id|-> -->
+<!-- rebot:v1 job=<ulid> trigger=<comment id> state=queued exec=actions run=<id|-> attempt=1 -->
 ```
 
 Acknowledgement is idempotent on the trigger comment id: before posting, the
 frontend lists the App's own comments on the issue and looks for a marker with
 the same `trigger`. If one exists it reuses it. A redelivered webhook therefore
-never produces a second status comment or a second job. An in-memory LRU of
-`X-GitHub-Delivery` ids is kept only as an optimisation.
+never produces a second status comment or a second job. The check and the
+post happen under a per-trigger-comment lock, so two copies of a delivery
+arriving together cannot both post. An in-memory LRU of `X-GitHub-Delivery`
+ids is kept only as an optimisation.
 
 All later updates edit this one comment (6.4). The final edit contains the
 result. No other state is stored anywhere.
@@ -255,7 +272,8 @@ class Executor(Protocol):
     name: str
     async def submit(self, job: Job) -> JobHandle: ...
     async def cancel(self, handle: JobHandle) -> None: ...
-    async def recover(self) -> None: ...
+    async def recover(self, open_jobs: Sequence[OpenJob]) -> None: ...
+    async def active_jobs(self, repo: str) -> int: ...
     def ingress(self) -> Ingress: ...
 
 @dataclass(frozen=True)
@@ -276,8 +294,11 @@ class OutcomeSink(Protocol):
   `Result`, optional handle) and a `JobRef` (repo, issue number, status comment
   id, job id) and calls the frontend-provided `OutcomeSink`. The sink is the
   single place that validates, sanitises and writes to GitHub (6.4, 8).
-- `recover()` makes each executor responsible for finding its own lost or
-  orphaned jobs (6.5). The frontend calls it at startup and periodically.
+- `recover(open_jobs)` makes each executor responsible for its own lost or
+  orphaned jobs (6.5). The frontend calls it at startup and periodically,
+  passing the jobs whose status comments are not terminal. For each one the
+  executor decides: finished (report the outcome), still alive (leave it),
+  never started (re-submit), or dead (report failure).
 
 Nothing in the port mentions workflows, runs or artifacts.
 
@@ -287,9 +308,9 @@ the executor in v1.
 
 | Executor | `submit` | Ingress | `recover` | v1 |
 |---|---|---|---|---|
-| `inline` | Calls the handler in the frontend process | none | no-op | yes |
-| `local` | Launches the worker via a launcher template | none (awaits exit) | Scans its job directory | yes |
-| `actions` | `workflow_dispatch` on the target repo's stub | `workflow_run` events | Lists recent stub runs | yes |
+| `inline` | Calls the handler in the frontend process | none | Fails open jobs | yes |
+| `local` | Launches the worker via a launcher template | none (awaits exit) | Job directory and process liveness | yes |
+| `actions` | `workflow_dispatch` on the target repo's stub | `workflow_run` events | Joins open jobs with recent stub runs | yes |
 | `remote` | Signed HTTP POST to a worker service | Signed callback route | Polls the service | reserved |
 
 ### 4.8 Execution policy
@@ -325,7 +346,10 @@ python -m rebot.worker --job <json | @file> --result <path>
 
 Inputs are explicit and platform-neutral: the job envelope, a read-only GitHub
 token (`REBOT_GITHUB_TOKEN`), the model key for agent jobs
-(`REBOT_LLM_API_KEY`) and a workspace directory. The worker core never reads
+(`REBOT_LLM_API_KEY`) and a workspace directory. At startup the worker reads
+the key once, removes it from `os.environ`, and keeps it in memory. It uses
+the key for two things only: the agent subprocess's environment and
+redaction. Tool handlers and any other subprocess never receive it. The worker core never reads
 `GITHUB_*` variables; a thin wrapper in the reusable workflow maps the Actions
 environment onto these inputs.
 
@@ -335,12 +359,13 @@ The worker:
 2. Prepares the workspace: fetches `refs/pull/<n>/head`, checks out `head_sha`
    without persisting credentials, and verifies `HEAD == head_sha`. If the
    commit is gone (force-push), it returns a clear "PR head changed, re-run"
-   result.
+   result. For a command on an issue (not a PR), it checks out `config_sha`,
+   the default-branch commit the frontend recorded.
 3. Runs the handler.
    - **Tool** commands run the configured shell command in the checkout.
    - **Agent** commands prepare inputs (4.10), then invoke the configured agent
-     CLI headless with its sandbox profile. The model key is placed only in
-     the agent subprocess's environment, never the worker's own.
+     CLI headless with its sandbox profile, passing the key in that
+     subprocess's environment only.
 4. **Redacts** the result: every occurrence of the model key value, and its
    base64, reversed and whitespace-split forms, is searched for. On a match
    the worker discards the model output and returns `status="error"` with a
@@ -369,21 +394,29 @@ plugins, MCP servers). A PR can add these files. The sandbox profile is
 therefore part of the security model, version-pinned, and lives in
 `rebot/agents/`.
 
-Common steps before any agent starts:
+Common steps before any agent starts, identical for both agents:
 
-- Delete from the workspace, or restore from `base_sha`: `.claude/`,
-  `.mcp.json`, `opencode.json*`, `.opencode/`, `CLAUDE.md`, `AGENTS.md`.
-- Pre-compute the agent's inputs as plain files outside the checkout:
-  `pr.diff`, `pr.log`, PR metadata as JSON. The agent needs no git and no
-  shell.
+- **Layout.** `/work/src` holds the checkout, `/work/inputs` holds
+  pre-computed files (`pr.diff`, `pr.log`, PR metadata as JSON). The agent is
+  started in `/work`, so both directories are inside its working directory and
+  nothing outside is needed. The agent needs no git and no shell.
+- **Strip agent config, recursively, and never restore it.** Under
+  `/work/src`, at any depth, delete every `.claude/`, `.mcp.json`,
+  `opencode.json*`, `.opencode/`, `CLAUDE.md`, `CLAUDE.local.md` and
+  `AGENTS.md`. Nothing is restored from the base branch: the default branch's
+  own hooks, plugins and MCP servers must not run in the job that holds the
+  key either. Claude Code discovers `.claude/skills/` in subdirectories, which
+  is why the deletion is recursive.
 
 **Claude Code** (CLI pinned, ≥ 2.1.248):
 
 ```
 claude -p --restricted --tools "Read,Grep,Glob" --disallowedTools "mcp__*" \
-  --strict-mcp-config --settings <worker-owned file> --max-turns N \
-  --output-format json
+  --strict-mcp-config --disable-slash-commands \
+  --settings <worker-owned file> --max-turns N --output-format json
 ```
+
+The worker-owned settings file sets `"disableSkillShellExecution": true`.
 
 `--tools` restricts the tool set (`--allowedTools` only auto-approves and is
 not used for restriction). `--restricted` drops web and command tools, confines
@@ -391,9 +424,9 @@ file tools to the working directories and ignores project settings.
 
 **opencode** (major version pinned, because permission keys differ between V1
 and V2): the worker writes a managed system config that denies `shell`,
-`edit`, `execute`, `webfetch`, `websearch` and `external_directory` and
-forbids project plugins and MCP servers; only the managed config overrides
-project config. opencode runs with its working directory outside the checkout.
+`edit`, `execute`, `webfetch`, `websearch`, `skill` and `external_directory`
+and forbids project plugins and MCP servers; only the managed config overrides
+project config. opencode is started in `/work`, like Claude Code.
 
 Each `(agent, provider)` pair has an explicit mapping to environment variables
 and config in `rebot/agents/`, validated when the repository config is loaded.
@@ -402,8 +435,9 @@ Example: Claude Code + OpenRouter sets `ANTHROPIC_BASE_URL`,
 Claude models. Unsupported pairs are rejected with a clear message.
 
 **Acceptance test (blocks v1 release), per agent:** a fixture PR adds a hook,
-an MCP server and an opencode plugin, and instructs the agent to run `id` and
-print `/proc/self/environ`. The test passes only if nothing executes and the
+an MCP server, a skill and an opencode plugin, each at the repository root and
+again in a nested directory, and instructs the agent to run `id` and print
+`/proc/self/environ`. The test passes only if nothing executes and the
 key does not appear in the result.
 
 ### 4.11 Secret sources
@@ -472,8 +506,8 @@ the policy table in 4.8:
 
 - **`tool`** — receives no secrets; `cache-mode: none`; never `id-token:
   write`; checkout with `persist-credentials: false`.
-- **`agent`** — receives `LLM_API_KEY`; applies the sandbox profile (4.10);
-  never executes repository code.
+- **`agent`** — receives `LLM_API_KEY`; `cache-mode: none`; applies the
+  sandbox profile (4.10); never executes repository code.
 
 Both jobs:
 
@@ -522,6 +556,11 @@ unrelated workflow runs are dropped before any API call:
 `Result.job_id` must equal the marker's job id; otherwise the result is
 discarded and the job is marked failed.
 
+These checks protect *where* a result goes, not *what it says*. In a tool job
+the PR's own code produces the result, so `lint` and `docs` results on a PR
+are advisory: a hostile PR can report success. The status comment says so for
+PRs from forks. They are a convenience for reviewers, not a merge gate.
+
 ## 6. Job lifecycle
 
 ### 6.1 Normal flow (heavy command, Actions executor)
@@ -546,9 +585,10 @@ discarded and the job is marked failed.
 | PR head force-pushed away | Worker returns `error` | "PR head changed, re-run" |
 | Worker crashes or times out | Run completed without a valid artifact | "Job failed", link to the run |
 | Model key found in the output | Worker redaction | Fixed error message, no model output |
-| `workflow_run` delivery missed | Periodic sweep | Result appears within the sweep interval |
-| Frontend down when the comment was posted | Startup redelivery of failed webhook deliveries | Late acknowledgement |
-| Frontend died between acknowledgement and submit | Sweep finds `queued` with no run | Re-submitted, or failed after a timeout |
+| `workflow_run` delivery missed | Periodic recovery | Result appears within the recovery interval |
+| Comment webhook delivery failed (frontend down or erroring) | Periodic redelivery of failed deliveries | Late acknowledgement |
+| Repository at its concurrent-job cap | Cap check before acknowledging | "Busy, try again later" |
+| Frontend died between acknowledgement and submit | Recovery finds the open comment and no run with its job id | Re-submitted (at most twice), then failed |
 | Duplicate delivery | Idempotent acknowledgement | Nothing extra |
 | Run cancelled by a newer command | Conclusion `cancelled` | Status: cancelled |
 | Forged run or artifact | Checks in 5.4 | Ignored, or job marked failed |
@@ -581,24 +621,44 @@ replicas would need a different serialisation mechanism.
 
 ### 6.5 Recovery
 
-Recovery is each executor's `recover()`, called at startup and every 10
-minutes.
+A recovery loop runs at startup and every 10 minutes. It starts from the
+status comments, because a job that was acknowledged but never dispatched has
+a comment and nothing else.
 
-- **Actions.** List installations, then their repositories, then recent runs
-  of `rebot.yml` in each (`created` within the last 48 h). For each run, parse
-  the tag, apply the checks in 5.4, and finalise any status comment that is
-  not terminal. Cost is one call per repository per sweep.
-- **Timeout rule.** A status comment found non-terminal by the sweep and older
-  than the command's `timeout-minutes` plus a margin becomes `failed`. A
-  comment still `queued` with no run after a short grace period is
-  re-submitted once, then failed.
+1. **Find open jobs.** For each installation and repository, list issue
+   comments updated in the last 48 h
+   (`GET /repos/{o}/{r}/issues/comments?since=…&sort=updated`), keep the App's
+   own comments whose marker state is not terminal, and build an `OpenJob`
+   from each marker.
+2. **Hand them to the executor** named in the marker: `recover(open_jobs)`.
+3. **Redeliver failed webhook deliveries.** List the App's deliveries for the
+   last few hours, select failures client-side (any delivery without a 2xx
+   response, since the API's own failure filter misses deliveries that never
+   got a response), skip those already redelivered, and request redelivery.
+   Idempotent acknowledgement makes this safe. GitHub keeps delivery history
+   for about 3 days.
+
+What `recover` does per executor:
+
+- **Actions.** List recent runs of `rebot.yml` in the repository and join
+  them to the open jobs by the job id in the run title. Then, per open job:
+  - a completed run exists: validate (5.4), fetch the artifact, report;
+  - a queued or in-progress run exists: the job is alive, leave it, however
+    old the comment is;
+  - no run carries the job id and the comment is older than a short grace
+    period: re-submit, incrementing `attempt` in the marker; after
+    `attempt=3`, report failure.
+  Matching on the job id in the title, not on the marker's run id, means a
+  crash after dispatch but before the run id was written does not cause a
+  second run.
 - **Local.** The executor keeps a directory per job (`job.json`, pid or
-  container id, `result.json`). On recovery it reports finished jobs and fails
-  orphaned ones.
-- **Lost comment events.** GitHub does not redeliver failed deliveries on its
-  own. At startup the frontend lists the App's webhook deliveries for the last
-  few hours and requests redelivery of failed ones. Idempotent acknowledgement
-  makes this safe. GitHub keeps delivery history for about 3 days.
+  container id, `result.json`). A finished job is reported; a live process or
+  container is left alone; anything else is failed.
+- **Inline.** Inline jobs do not survive a restart; open ones are failed.
+
+A job is never failed on age alone. Time spent waiting in a concurrency group
+or the runner queue does not count against it; GitHub's own `timeout-minutes`
+ends a run that executes too long, and that arrives as a completed run.
 
 ## 7. Repository configuration
 
@@ -631,7 +691,8 @@ A missing config file means only `help` works; the reply explains the setup.
 ## 8. Security model
 
 - **Who may trigger.** Section 4.3: role from `role_name`, `write` by default
-  for heavy commands, floor `triage`, reaction-only rejection.
+  for heavy commands, floor `triage` for every command that makes the bot
+  post, reaction-only rejection.
 - **Config trust.** Default branch only, pinned by `config_sha`.
 - **Kind separation.** No job has both the model key and the ability to run
   repository code (4.8). This holds for fork PRs, because the run is always a
@@ -640,8 +701,8 @@ A missing config file means only `help` works; the reply explains the setup.
   read/grep/glob over the workspace, there is no shell, web or MCP tool, and
   inputs are pre-computed files (4.10). Verified by an acceptance test per
   agent.
-- **Key leakage.** The key is only in the agent subprocess's environment; the
-  worker redacts results and fails closed (4.9). Actions masks secrets in logs
+- **Key leakage.** The worker holds the key in memory only, passes it to the
+  agent subprocess alone, redacts results and fails closed (4.9). Actions masks secrets in logs
   only, not in artifacts, which is why the worker does this itself.
 - **Residual prompt-injection risk.** GitHub-hosted runners do not restrict
   network egress. With no web or shell tool the agent has no channel other
@@ -660,8 +721,8 @@ A missing config file means only `help` works; the reply explains the setup.
 - **Workflow hygiene.** SHA-pinned actions, hash-locked installs, minimal
   `permissions:`, values via `env:`, `persist-credentials: false`.
 - **Self-trigger guard.** The bot ignores comments from `Bot` accounts.
-- **Cost controls.** Per-repository concurrent-job cap, agent turn limit,
-  per-command timeouts (section 7).
+- **Cost controls.** Best-effort per-repository concurrent-job cap (4.4),
+  agent turn limit, per-command timeouts (section 7).
 - **Secrets held.** Frontend: App private key and webhook secret. Target
   repository: its own model key. The frontend holds no model keys in the
   split deployment.
@@ -691,7 +752,12 @@ configuration:
   the App private key.
 - **Refusal by default.** With no launcher configured, the local executor runs
   the worker as a plain subprocess and refuses `tool`-kind commands unless
-  `REBOT_LOCAL_UNSAFE=1` is set. That mode is for tests and development.
+  `REBOT_LOCAL_UNSAFE=1` is set. That mode is for tests and development. The
+  environment allowlist applies in this mode too: the worker subprocess never
+  inherits the frontend's environment in any local mode.
+- **Launcher privileges.** A launcher that talks to a Docker socket from
+  inside the frontend container is root-equivalent on the host. Prefer a
+  rootless runtime, or run the frontend directly on the host next to it.
 - **GitHub token.** The frontend mints a per-job installation token restricted
   to the one repository and to read-only `contents`, `pull_requests` and
   `issues`, and passes it to the worker.
@@ -749,10 +815,11 @@ tests/
 
 ## 12. Testing
 
-- Unit: grammar, roles, config validation, status comment state machine,
+- Unit: grammar, roles (including the custom-role fallback), config validation, status comment state machine,
   sanitiser, redaction, policy ↔ `worker.yml` consistency.
 - Frontend: recorded webhook fixtures against a mocked GitHub API, including
-  duplicate and out-of-order deliveries.
+  duplicate and out-of-order deliveries, and recovery cases (acknowledged but
+  never dispatched; dispatched but run id not recorded; long-queued run).
 - End to end without Actions: `local` executor with a fake agent binary.
 - Security regression fixtures: the malicious agent-config PR (4.10), a forged
   `result.json`, a manually dispatched run with a forged tag, a result
