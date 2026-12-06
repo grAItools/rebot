@@ -1,0 +1,23 @@
+# Hooks call the shared commands in scripts/check.py through the locked
+# environment, so a hook and CI can never disagree about what a check is.
+repos:
+  - repo: local
+    hooks:
+      - id: sync-agent-skills
+        name: Sync .agents/skills to harness directories
+        entry: .agents/scripts/sync-skills.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+      - id: lint
+        name: lint
+        entry: uv run --locked python scripts/check.py lint
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: type
+        name: type
+        entry: uv run --locked python scripts/check.py type
+        language: system
+        pass_filenames: false
+        always_run: true

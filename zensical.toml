@@ -1,0 +1,16 @@
+[project]
+site_name = "rebot"
+site_description = "GitHub App that runs development and review tasks from comment mentions."
+repo_url = "https://github.com/grAItools/rebot"
+nav = [
+  { "Overview" = "index.md" },
+  { "Quickstart" = "quickstart.md" },
+  { "API reference" = "api.md" },
+  { "Architecture" = "architecture.md" },
+  { "Design" = "design.md" },
+  { "Design review" = "design-review.md" },
+]
+
+[project.theme]
+language = "en"
+features = ["content.code.copy", "navigation.footer", "navigation.top", "search.highlight"]

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+
+# Tool output
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+site/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Agent harnesses: machine-local files
+.agents/skills-local/*
+!.agents/skills-local/.gitkeep
+.claude/settings.local.json
+.claude/worktrees/

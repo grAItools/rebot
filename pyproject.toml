@@ -1,0 +1,155 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rebot"
+version = "0.1.0"
+description = "GitHub App that runs development and review tasks from comment mentions."
+readme = "README.md"
+requires-python = ">=3.13"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Typing :: Typed",
+]
+dependencies = [
+  "fastapi>=0.115",
+  "pydantic>=2.9",
+  "pyyaml>=6.0.2",
+]
+
+[project.urls]
+Repository = "https://github.com/grAItools/rebot"
+
+[project.scripts]
+rebot-worker = "rebot.worker.cli:main"
+
+[dependency-groups]
+dev = [
+  "check-jsonschema",
+  "codespell",
+  "coverage",
+  "httpx2",
+  "mdformat",
+  "mdformat-front-matters",
+  "mdformat-gfm",
+  "mdformat-mkdocs",
+  "mypy",
+  "packaging>=24.2",
+  "pre-commit-hooks",
+  "prek",
+  "pyrefly",
+  "pyright[nodejs]",
+  "pytest>=9",
+  "ruff",
+  "shellcheck-py",
+  "twine>=6.1",
+  "types-pyyaml",
+  "validate-pyproject",
+  "zizmor",
+  "zuban",
+]
+docs = ["zensical"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rebot"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "pyproject.toml", "README.md", "LICENSE"]
+
+[tool.pytest]
+minversion = "9.0"
+testpaths = ["tests"]
+strict = true
+addopts = ["-ra"]
+filterwarnings = ["error"]
+log_level = "INFO"
+
+[tool.coverage.run]
+source = ["rebot"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+exclude_also = ["^\\s*\\.\\.\\.$", "if TYPE_CHECKING:"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["reports", "research_notes"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+  "COM812", # conflicts with the formatter
+  "D203",   # incompatible with D211 (no blank line before class docstring)
+  "D213",   # incompatible with D212 (summary on the first docstring line)
+  "D105",   # magic methods are documented where their behaviour is not obvious
+  "D107",   # __init__ is documented on the class
+  "S101",   # assertions state invariants and stay enabled
+  "ANN401", # Any is deliberate at JSON boundaries
+  "TD",     # no TODO-comment format policy
+  "FIX",    # same
+  "CPY",    # no source-header policy adopted
+  "EM",     # messages are written where they are raised, next to their context
+  "TRY003", # same
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+  "D",       # test names describe behaviour
+  "ANN",     # fixture-driven signatures stay unannotated
+  "PLR2004", # literal expected values are the point of a test
+  "S105",    # fake secrets
+  "S106",
+  "INP001",  # tests are deliberately not a package
+]
+"scripts/**" = [
+  "T201",   # command-line tools print
+  "S603",   # subprocess calls with argument lists are these scripts' job
+  "S607",   # tools are resolved from the active environment's PATH
+  "INP001", # scripts are not a package
+]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["src", "scripts"]
+warn_unused_ignores = true
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+include = ["src", "scripts"]
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = true
+
+[tool.zuban]
+python_version = "3.13"
+strict = true
+files = ["src", "scripts", "tests"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+check_untyped_defs = true
+
+[tool.pyrefly]
+python-version = "3.13"
+project-includes = ["src", "scripts", "tests"]
+
+[tool.codespell]
+skip = "uv.lock,reports,research_notes,docs/design-review.md,site"
