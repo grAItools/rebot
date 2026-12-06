@@ -401,3 +401,21 @@ Optional O1–O7 are all reflected:
 - **48-hour window.** The recovery window is "comments updated in the last 48 h", and nothing fails on age. So a job whose comment was last edited more than 48 h ago, during a frontend outage longer than that, is never revisited and stays non-terminal. Deliveries also expire after about 3 days. Consider widening the window on startup to cover the outage, up to 3 days, or failing such comments once they are found by any other means (for example `status`).
 - **Redelivery window.** "The last few hours" of deliveries should equal the recovery window at startup. Otherwise comments posted during an outage longer than a few hours are lost.
 - **Fallback API cost.** If spike S1 fails (A6) and the loop runs every minute, each cycle makes about two calls per repository: comments and runs. That is about 120 calls per hour per repository against the 5,000-per-hour budget of each installation token. This is fine for tens of repositories per installation; note it beside A6.
+
+---
+
+# Re-review 4 (design revision 4)
+
+Reviewer: same independent reviewer. Date: 2026-12-06. Scope: only the passages changed for R3-1 and the three implementer notes, which are A6, 4.1, 4.3, 4.4, 4.5, 6.5 and 12.
+
+## Verdict: **APPROVED**
+
+| Item | Status | Evidence |
+|---|---|---|
+| R3-1 Reply floor | **Applied** | §4.3 adds a "Reply floor": no comment of any kind unless the commenter has at least `triage`. It names the usage, over-long `ask`, "command disabled" and "repository not set up" replies, and anyone below the floor gets 👎 only. In §4.4, steps 3–4 now hold back parse and config rejections, and step 5 fetches the role once and checks it against the floor before posting. The "busy" reply in step 6 comes after authorization. §4.1 and §4.5 refer to the floor. §12 adds the non-collaborator fixture (`@rebot foo` and an over-long `ask` get reactions only). Nothing contradicts §8 any more. |
+| Note: fallback API cost | **Applied** | A6 states about 120 calls per hour per repository against the 5,000-per-hour budget per installation. |
+| Note: startup recovery and redelivery windows | **Applied** | The §6.5 intro widens both windows (comments and deliveries) to about 3 days on startup. The periodic loop keeps 48 h. |
+
+Editorial nit (does not block approval): steps 1 and 3 of §6.5 still say "the last 48 h" and "the last few hours". Change them to "the window above", so a reader of the steps alone does not miss the startup widening.
+
+No new contradictions were found in the checked passages. The design is approved for implementation, subject to spikes S1–S5 in §13 and the opencode acceptance test in §4.10. Those were already listed as release-blocking checks.

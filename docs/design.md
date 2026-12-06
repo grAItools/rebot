@@ -643,13 +643,13 @@ length of GitHub's delivery history, so that jobs and comment events from a
 long outage are not left behind.
 
 1. **Find open jobs.** For each installation and repository, list issue
-   comments updated in the last 48 h
+   comments updated within the window above
    (`GET /repos/{o}/{r}/issues/comments?since=…&sort=updated`), keep the App's
    own comments whose marker state is not terminal, and build an `OpenJob`
    from each marker.
 2. **Hand them to the executor** named in the marker: `recover(open_jobs)`.
 3. **Redeliver failed webhook deliveries.** List the App's deliveries for the
-   last few hours, select failures client-side (any delivery without a 2xx
+   same window, select failures client-side (any delivery without a 2xx
    response, since the API's own failure filter misses deliveries that never
    got a response), skip those already redelivered, and request redelivery.
    Idempotent acknowledgement makes this safe. GitHub keeps delivery history
