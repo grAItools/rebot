@@ -342,3 +342,62 @@ Alternative to (1)–(2): also perform `submit` before returning `200`. Dispatch
 - **O5.** Process `workflow_run` ingress after returning `200` (artifact download plus comment edit). The sweep already covers a crash in that window.
 - **O6.** State which commit a non-PR `ask` (on an issue) checks out: the default branch at `config_sha` is the natural choice.
 - **O7.** If the `local` launcher uses Docker from inside the frontend container, the Docker socket is root-equivalent on the host. Note this in §9.2, or suggest rootless Podman.
+
+---
+
+# Re-review 3 (design revision 3)
+
+Reviewer: same independent reviewer. Date: 2026-12-06. I re-read the changed sections (4.3, 4.4, 4.5, 4.7, 4.9, 4.10, 5.2, 5.4, 6.2, 6.5, 8, 9.2, 12) and, to check for knock-on effects, also A6, 4.1, 4.11, 6.4 and 7.
+
+## Verdict
+
+**APPROVED WITH REQUIRED CHANGES.** One change is required (R3-1), and it is a one-paragraph edit; no further review round is needed once it is made.
+
+All of N1–N7 are applied correctly. The one remaining issue predates revision 3: I missed it in review 2. It is exposed now because revision 3 makes the anti-spam claim absolute.
+
+## Status of review-2 required changes
+
+| N | Topic | Status | Evidence in revision 3 |
+|---|---|---|---|
+| N1 | Find jobs that were acknowledged but never dispatched; periodic redelivery | **Applied** | §6.5 starts from status comments: it lists issue comments repo-wide since 48 h, keeps those that are not terminal, and builds `OpenJob`. `recover(open_jobs)` joins them with runs by the job id in the title, so a crash after dispatch does not re-dispatch. `attempt` is in the marker, with a cap of 3, which matches "at most twice" in §6.2. Failed-delivery redelivery is in the periodic loop, failures are selected client-side, and already-redelivered GUIDs are skipped. §4.4 and §6.2 are consistent with this. |
+| N2 | No timeout on age alone | **Applied** | §6.5: "A job is never failed on age alone". A run that is queued or in progress is left alone however old it is. The re-submit grace period applies only when no run exists. `local` uses process or container liveness. §12 adds a "long-queued run" fixture. |
+| N3 | Agent sandbox gaps | **Applied** | The `/work/src` + `/work/inputs` layout with the cwd set to `/work` removes the contradiction. Agent config is deleted recursively and never restored, with the reason stated. Claude Code gets `--disable-slash-commands` and `disableSkillShellExecution`. opencode has `skill` denied. The fixture now has root and nested copies of the hook, MCP server, skill and plugin. |
+| N4 | Inline-command roles | **Applied, with one residual contradiction** | `help`/`status` default to `triage`, and `cancel` needs the requester or `write`. But usage, "disabled" and "not set up" replies are still sent before or outside authorization. See R3-1. |
+| N5 | Custom roles | **Applied** | §4.3 falls back to the legacy `permission` field for non-built-in `role_name` values. §12 has a unit test for it. |
+| N6 | Concurrent-job cap | **Applied** | `Executor.active_jobs(repo)` is on the port, so it stays platform-neutral. The cap is checked before acknowledgement, the reply is "busy", it is documented as best-effort, and §6.2 and §8 agree. |
+| N7 | Where the key lives; subprocess allowlist | **Applied** | §4.9: the worker reads the key once, removes it from `os.environ`, and uses it only for the agent subprocess and for redaction. §8 and §4.11 match. §9.2: the allowlist applies in every local mode. |
+
+Optional O1–O7 are all reflected:
+- O1: a per-trigger lock in §4.5.
+- O2: client-side failure selection in §6.5.
+- O3: job-level `cache-mode` on both jobs.
+- O4: tool results on PRs are advisory (§5.4).
+- O5: `workflow_run` is handled after the 200.
+- O6: issue commands check out `config_sha`.
+- O7: launcher privileges in §9.2.
+
+## Remaining required change
+
+### R3-1. Gate every comment reply on authorization, not only command execution
+
+**Defect.**
+- §4.3 and §8 now say that an unauthorised commenter gets only a 👎 reaction "for every command including the inline ones, so strangers cannot make the bot post".
+- But the pipeline parses (§4.4 step 3) before it authorizes (step 5), and §4.1 and §4.5 send comment replies that come either from parsing or from checks that have no role attached:
+  - a usage reply for an unknown command;
+  - a usage reply for an `ask` prompt over 8 KB;
+  - "command disabled in config";
+  - "repository not set up";
+  - in a repo without config, the reply that explains setup (§7).
+- An unknown word has no `min_role` to check against.
+- So any stranger on a public repository can still make the bot post, by writing `@rebot foo` or by mentioning the bot in a repo that has not been set up.
+
+**Fix.** Add one rule to §4.4 (and reference it from §4.1 and §4.5): *before any comment reply is sent, the commenter must meet the `help` floor (`triage`); below it, the bot adds a 👎 reaction and does nothing else.*
+- In pipeline terms: when parsing fails, or the command is unknown, disabled, or the repository has no config, the permission check runs before the reply.
+- The check uses the `help` role, because without a valid config there is no other role to use.
+- Add a frontend fixture: a non-collaborator posts `@rebot foo` and `@rebot ask <9 KB>` and gets reactions only.
+
+## Not required (notes for the implementer)
+
+- **48-hour window.** The recovery window is "comments updated in the last 48 h", and nothing fails on age. So a job whose comment was last edited more than 48 h ago, during a frontend outage longer than that, is never revisited and stays non-terminal. Deliveries also expire after about 3 days. Consider widening the window on startup to cover the outage, up to 3 days, or failing such comments once they are found by any other means (for example `status`).
+- **Redelivery window.** "The last few hours" of deliveries should equal the recovery window at startup. Otherwise comments posted during an outage longer than a few hours are lost.
+- **Fallback API cost.** If spike S1 fails (A6) and the loop runs every minute, each cycle makes about two calls per repository: comments and runs. That is about 120 calls per hour per repository against the 5,000-per-hour budget of each installation token. This is fine for tens of repositories per installation; note it beside A6.

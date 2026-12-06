@@ -1,6 +1,6 @@
 # rebot design
 
-Status: revision 3, after independent reviews 1 and 2 (`docs/design-review.md`) · 2026-12-06
+Status: revision 4, approved after independent reviews 1–3 (`docs/design-review.md`) · 2026-12-06
 
 rebot is a GitHub App that lets developers trigger development and review tasks
 (lint, docs build, PR risk evaluation, shallow and thorough reviews, free-form
@@ -56,8 +56,11 @@ versions rely on. Background research is in
   returns are untrusted.
 - A6. `workflow_run` webhooks are delivered to the App for runs the App itself
   dispatched. The docs do not state this explicitly; it is the first thing the
-  implementation spike verifies. If it fails, the periodic recovery loop (6.5) becomes
-  the only completion path and its interval drops to about a minute.
+  implementation spike verifies. If it fails, the periodic recovery loop (6.5)
+  becomes the only completion path and its interval drops to about a minute.
+  That costs about 120 API calls per hour per repository against each
+  installation's 5,000-per-hour budget, which is fine for tens of repositories
+  per installation.
 
 ## 3. Overview
 
@@ -109,7 +112,8 @@ contains both.
   ignored, so editing a comment never re-runs a command.
 - Comments authored by the bot itself, or by any `Bot` account, are ignored.
 - The first word after the mention must be a registered command. An unknown
-  word gets a usage reply; it never falls through to an LLM.
+  word gets a usage reply (subject to the reply floor in 4.3); it never falls
+  through to an LLM.
 - One command per comment in v1: the first matching line wins.
 - The `ask` prompt is capped at 8 KB; a longer prompt gets a usage reply. The
   frontend asserts the serialised job envelope is under 60,000 characters
@@ -170,8 +174,12 @@ the App cannot resolve a custom role to its base role. A 404 means `none`.
   a minimum role above `write` is advisory there. The frontend ignores such
   runs (5.4), but the run itself still happens.
 
-An unauthorised commenter gets a 👎 reaction and no comment, for every
-command including the inline ones, so strangers cannot make the bot post.
+**Reply floor.** Before the bot posts any comment at all, the commenter must
+hold at least the `help` role (`triage`). This covers replies that are not
+tied to a command's own minimum role: usage for an unknown command or an
+over-long `ask` prompt, "command disabled", and "repository not set up".
+Below the floor, or below the command's minimum role, the commenter gets a 👎
+reaction and nothing else, so strangers cannot make the bot post.
 
 ### 4.4 Frontend pipeline
 
@@ -180,10 +188,15 @@ Before returning 200 to GitHub (typically 1–3 s, well inside the 10 s limit):
 1. **Verify** the webhook HMAC signature (`githubkit.webhooks.verify`).
 2. **Filter cheaply.** Not an `issue_comment`/`created` with a mention: hand
    the event to the executors' ingress (4.7) or drop it. No API calls yet.
-3. **Parse** the comment body with the grammar above.
+3. **Parse** the comment body with the grammar above. A parse failure
+   (unknown command, bad arguments) is remembered, not answered yet.
 4. **Load config** from `.github/rebot.yml` on the default branch (section 7),
-   recording the commit SHA it was read at. Cached briefly in memory.
-5. **Authorize** (4.3).
+   recording the commit SHA it was read at. Cached briefly in memory. A
+   missing config or a disabled command is likewise remembered.
+5. **Authorize** (4.3). The commenter's role is fetched once. If steps 3–4
+   produced a rejection, the role is checked against the reply floor and the
+   rejection is then posted, or replaced by a 👎. Otherwise the role is
+   checked against the command's minimum role.
 6. **Check the concurrency cap** (below).
 7. **Acknowledge idempotently** (4.5).
 
@@ -231,7 +244,8 @@ All later updates edit this one comment (6.4). The final edit contains the
 result. No other state is stored anywhere.
 
 Rejections reply briefly: unknown command (usage), command disabled in config,
-repository not set up (5.1). Unauthorised: reaction only.
+repository not set up (5.1). All of them are subject to the reply floor (4.3).
+Unauthorised: reaction only.
 
 ### 4.6 Job envelope
 
@@ -623,7 +637,10 @@ replicas would need a different serialisation mechanism.
 
 A recovery loop runs at startup and every 10 minutes. It starts from the
 status comments, because a job that was acknowledged but never dispatched has
-a comment and nothing else.
+a comment and nothing else. The periodic run looks back 48 h. The startup run
+widens both of its windows (comments and deliveries) to about 3 days, the
+length of GitHub's delivery history, so that jobs and comment events from a
+long outage are not left behind.
 
 1. **Find open jobs.** For each installation and repository, list issue
    comments updated in the last 48 h
@@ -818,7 +835,9 @@ tests/
 - Unit: grammar, roles (including the custom-role fallback), config validation, status comment state machine,
   sanitiser, redaction, policy ↔ `worker.yml` consistency.
 - Frontend: recorded webhook fixtures against a mocked GitHub API, including
-  duplicate and out-of-order deliveries, and recovery cases (acknowledged but
+  duplicate and out-of-order deliveries, the reply floor (a non-collaborator
+  posting `@rebot foo` or an over-long `@rebot ask` gets reactions only), and
+  recovery cases (acknowledged but
   never dispatched; dispatched but run id not recorded; long-queued run).
 - End to end without Actions: `local` executor with a fake agent binary.
 - Security regression fixtures: the malicious agent-config PR (4.10), a forged
