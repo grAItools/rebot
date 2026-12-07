@@ -11,6 +11,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The declared minimum versions are tested as floors. Update the lock
+    # file, and raise a minimum only when it no longer allows the new release.
+    versioning-strategy: increase-if-necessary
     groups:
       python:
         patterns: ["*"]
