@@ -36,7 +36,7 @@ a deployment setting, so moving that work needs no code change.
 | Inline and local executors                                  | Implemented     |
 | GitHub App client, settings from the environment            | Implemented     |
 | Worker: checkout, tool commands, Claude Code runner         | Implemented     |
-| Actions executor, reusable workflow and repository stub     | Untested live   |
+| Actions executor, reusable workflow and repository stub     | Tool path live  |
 | Recovery loop, `cancel`                                     | Implemented     |
 | opencode runner                                             | Not implemented |
 

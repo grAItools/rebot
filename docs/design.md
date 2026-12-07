@@ -914,10 +914,17 @@ hand with an envelope for `lint` on an issue:
 - The `rebot-result` artifact, downloaded as a zip, was read by the executor's
     own reader and held the expected result.
 
-Not covered: a call from another repository (where the two `job.workflow_*`
-properties must name this repository, not the caller), the agent job, a pull
-request, and the path from the App's dispatch through `workflow_run` webhooks
-to the status comment.
+First end-to-end run (2026-12-07), on a public repository with the stub at
+`v1` and the frontend on a developer machine behind a smee.io relay: a
+`lint` comment on a pull request was acknowledged, dispatched by the App,
+followed through `workflow_run` (`in_progress`, then `completed`) and ended as
+**done** with the tool's output, 42 seconds after the comment. The call from
+another repository resolved `job.workflow_repository` and `job.workflow_sha`
+to this repository at the tagged commit. The `requested` delivery was ignored
+as expected.
+
+Not covered yet: the agent job, a pull request from a fork, a failing or
+cancelled run, and recovery against real data.
 
 Open questions:
 
@@ -995,10 +1002,9 @@ Not built yet:
 
 Limits of the Actions executor as built:
 
-- **Not yet run end to end on GitHub.** The reusable workflow's tool job has
-    run once in this repository (section 13). The executor is tested against
-    mocks only, and the agent job and a call from another repository have not
-    run. A full run needs this repository to be public (Q3) and a `v1` ref.
+- **Partly exercised on GitHub.** A tool command has run end to end
+    (section 13). The agent job, fork pull requests, failing and cancelled
+    runs, and recovery have only run against mocks.
 - **Never-started jobs are failed, not re-submitted**, for the same reason as
     in the local executor: the frontend cannot rebuild the envelope yet. This
     also covers a job whose frontend died between acknowledgement and submit.
