@@ -164,6 +164,10 @@ class GitHubClient(Protocol):
         """Ask GitHub to cancel a run. Cancelling a finished run is a no-op."""
         ...
 
+    async def get_run(self, repo: str, run_id: int) -> dict[str, Any] | None:
+        """Return a ``workflow_run`` object, or ``None`` if the run no longer exists."""
+        ...
+
     async def list_repositories(self) -> list[str]:
         """Return every repository the App is installed on, as ``owner/name``."""
         ...
@@ -466,6 +470,16 @@ class AppClient:
         except RequestFailed as error:
             if error.response.status_code != HTTPStatus.CONFLICT:
                 raise
+
+    async def get_run(self, repo: str, run_id: int) -> dict[str, Any] | None:
+        """Return a ``workflow_run`` object, or ``None`` if the run no longer exists."""
+        try:
+            run: dict[str, Any] = await self._repo(repo, "GET", f"/actions/runs/{run_id}")
+        except RequestFailed as error:
+            if _is_not_found(error):
+                return None
+            raise
+        return run
 
     async def list_repositories(self) -> list[str]:
         """Return every repository the App is installed on, as ``owner/name``."""

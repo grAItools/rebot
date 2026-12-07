@@ -39,6 +39,9 @@ versions rely on. Background research is in
     handles `issue_comment` only, which covers issues and PR conversations.
 - N5. A database, queue or cache service.
 - N6. More than one frontend replica (section 6.4).
+- N7. Commands defined by a repository. The command list is fixed in rebot's
+    code. A repository adjusts the built-in commands (section 7) and may let
+    the bot start its own workflows with `run` (5.5).
 
 ## 2. Assumptions
 
@@ -123,16 +126,17 @@ contains both.
 
 Initial commands:
 
-| Command                  | Tier   | Kind  | Purpose                                      |
-| ------------------------ | ------ | ----- | -------------------------------------------- |
-| `help`                   | inline | —     | List commands enabled for this repository    |
-| `status`                 | inline | —     | Show running jobs for this PR                |
-| `cancel [job]`           | inline | —     | Cancel a running job                         |
-| `lint`                   | heavy  | tool  | Run the repository's configured lint command |
-| `docs`                   | heavy  | tool  | Build the docs with the configured command   |
-| `risk`                   | heavy  | agent | Evaluate the risk of the PR                  |
-| `review [shallow\|deep]` | heavy  | agent | Review the PR; default `shallow`             |
-| `ask <prompt>`           | heavy  | agent | Free-form prompt to the coding agent         |
+| Command                  | Tier     | Kind  | Purpose                                          |
+| ------------------------ | -------- | ----- | ------------------------------------------------ |
+| `help`                   | inline   | —     | List commands enabled for this repository        |
+| `status`                 | inline   | —     | Show running jobs for this PR                    |
+| `cancel [job]`           | inline   | —     | Cancel a running job                             |
+| `lint`                   | heavy    | tool  | Run the repository's configured lint command     |
+| `docs`                   | heavy    | tool  | Build the docs with the configured command       |
+| `risk`                   | heavy    | agent | Evaluate the risk of the PR                      |
+| `review [shallow\|deep]` | heavy    | agent | Review the PR; default `shallow`                 |
+| `ask <prompt>`           | heavy    | agent | Free-form prompt to the coding agent             |
+| `run <name>`             | workflow | —     | Start a workflow the repository has listed (5.5) |
 
 ### 4.2 Command registry
 
@@ -172,6 +176,9 @@ the App cannot resolve a custom role to its base role. A 404 means `none`.
 - `cancel` requires being the job's requester, or `write` and above.
 - There is no `author_association` pre-filter. The API call is cheap and the
     association is misleading for private organisation members.
+- `run` defaults to `write`. Each listed workflow may set its own minimum
+    role, with the same `triage` floor; that role, not the command's, is the
+    one checked.
 - Limit of Actions mode: anyone with `write` can dispatch the stub by hand, so
     a minimum role above `write` is advisory there. The frontend ignores such
     runs (5.4), but the run itself still happens.
@@ -219,7 +226,9 @@ heavy-tier executor how many unfinished jobs the repository has
 (`Executor.active_jobs(repo)`: Actions lists `rebot.yml` runs that are queued
 or in progress; local counts its job directory). At or over the cap the bot
 replies "busy, try again later" and queues nothing. The check is best-effort:
-two commands arriving together can both pass.
+two commands arriving together can both pass. The cap does not apply to `run`:
+those runs are the repository's own workflows, which declare their own
+concurrency.
 
 ### 4.5 Acknowledgement and status comment
 
@@ -334,15 +343,17 @@ class OutcomeSink(Protocol):
 Nothing in the port mentions workflows, runs or artifacts.
 
 Selection is by environment variable per tier: `REBOT_EXECUTOR_INLINE=inline`
-(fixed), `REBOT_EXECUTOR_HEAVY=actions | local`. A repository may not override
-the executor in v1.
+(fixed), `REBOT_EXECUTOR_HEAVY=actions | local`. The `workflow` tier always
+uses the `workflow` executor (5.5), which needs nothing but the GitHub API. A
+repository may not override the executor in v1.
 
-| Executor  | `submit`                                      | Ingress               | `recover`                             | v1       |
-| --------- | --------------------------------------------- | --------------------- | ------------------------------------- | -------- |
-| `inline`  | Calls the handler in the frontend process     | none                  | Fails open jobs                       | yes      |
-| `local`   | Launches the worker via a launcher template   | none (awaits exit)    | Job directory and process liveness    | yes      |
-| `actions` | `workflow_dispatch` on the target repo's stub | `workflow_run` events | Joins open jobs with recent stub runs | yes      |
-| `remote`  | Signed HTTP POST to a worker service          | Signed callback route | Polls the service                     | reserved |
+| Executor   | `submit`                                                | Ingress               | `recover`                             | v1       |
+| ---------- | ------------------------------------------------------- | --------------------- | ------------------------------------- | -------- |
+| `inline`   | Calls the handler in the frontend process               | none                  | Fails open jobs                       | yes      |
+| `local`    | Launches the worker via a launcher template             | none (awaits exit)    | Job directory and process liveness    | yes      |
+| `actions`  | `workflow_dispatch` on the target repo's stub           | `workflow_run` events | Joins open jobs with recent stub runs | yes      |
+| `workflow` | `workflow_dispatch` on a workflow the repository listed | `workflow_run` events | Reads each open job's run by its id   | yes      |
+| `remote`   | Signed HTTP POST to a worker service                    | Signed callback route | Polls the service                     | reserved |
 
 ### 4.8 Execution policy
 
@@ -613,6 +624,55 @@ the PR's own code produces the result, so `lint` and `docs` results on a PR
 are advisory: a hostile PR can report success. The status comment says so for
 PRs from forks. They are a convenience for reviewers, not a merge gate.
 
+### 5.5 Repository workflows (`run`)
+
+`run <name>` starts one of the repository's own workflows. It is how a
+repository adds behaviour without rebot becoming extensible (N7): the
+repository writes an ordinary workflow, lists it in the configuration
+(section 7), and the bot starts it and reports how it ended. rebot's worker,
+the job envelope and `worker.yml` take no part in it.
+
+- **Allow-list.** Only workflows listed under `workflows:` in the
+    default-branch configuration can be started. `<name>` is the key in that
+    list, never a file name from the comment. The name and the workflow's
+    minimum role are resolved before any reply, so an unknown name follows the
+    reply floor (4.3). The stub `rebot.yml` cannot be listed.
+- **Always the default branch.** The dispatch names the default branch as its
+    ref, so the workflow definition that runs is the default branch's. A pull
+    request cannot change it.
+- **One input.** The workflow must declare a `workflow_dispatch` input called
+    `rebot`. It receives a JSON object: `version` (1), `name`, `job_id`,
+    `issue_number`, `is_pull_request`, `head_sha`, `base_sha` (both `null` on
+    an issue) and `requester`. Nothing from the comment's text is in it: `run`
+    takes the name and no other argument.
+- **Correlation.** The run id that the dispatch call returns is the only link
+    between the run and the job; there is no tag in the run's title, because
+    rebot does not control the workflow. The executor writes the run id into
+    the status comment's marker before it listens for the run. A
+    `workflow_run` event is accepted only if it is a `workflow_dispatch` run
+    started by the App's bot user, its run id is one this process dispatched,
+    and the marker of that job's status comment holds exactly that run id. An
+    in-memory map from run id to job makes the first two checks free of API
+    calls, so the workflow runs of every installed repository are dropped
+    cheaply. The map is an optimisation: recovery works without it.
+- **Outcome.** Status only. `in_progress` becomes `running`; a completed run
+    becomes `done` (conclusion `success`), `cancelled`, or `failed`, with a
+    fixed sentence per conclusion and the link to the run. The bot reads no
+    artifact and repeats no text from the run. A workflow that wants to say
+    more posts its own comment with its own token.
+- **Recovery.** For each open job the executor reads the run by the id in the
+    marker and settles the job from it. A job without a run id (the process
+    died between the dispatch and the marker update) is reported as failed
+    after a grace period, with a pointer to the Actions tab. It is never
+    dispatched again: a repository's workflow may have side effects.
+- **Cancel.** `cancel` asks GitHub to cancel the run.
+- **Dispatch refused.** A `404` or `422` (missing or disabled workflow, no
+    `workflow_dispatch` trigger, no `rebot` input) fails the job with a message
+    that names the file and the input.
+
+What such a workflow does is the repository's responsibility, not rebot's
+(section 8).
+
 ## 6. Job lifecycle
 
 ### 6.1 Normal flow (heavy command, Actions executor)
@@ -653,6 +713,9 @@ key from an incoming event to its job: `<job id>.<issue number>.<status comment 
 the `JobRef` from the tag and validates it against the status comment marker
 (5.4). The run id returned by dispatch is secondary: it gives the link in the
 status comment and the target for `cancel`.
+
+The `workflow` executor (5.5) has no tag: it correlates by run id alone, with
+an in-memory map that recovery does not depend on.
 
 ### 6.4 Status comment updates
 
@@ -709,6 +772,9 @@ What `recover` does per executor:
     container id, `result.json`). A finished job is reported; a live process or
     container is left alone; anything else is failed.
 - **Inline.** Inline jobs do not survive a restart; open ones are failed.
+- **Workflow.** Reads the run named in the marker and reports its state. A
+    job with no recorded run is failed after the grace period and never
+    dispatched again (5.5).
 
 A job is never failed on age alone. Time spent waiting in a concurrency group
 or the runner queue does not count against it; GitHub's own `timeout-minutes`
@@ -734,7 +800,17 @@ commands:
   docs: { run: "make -C docs html", timeout_minutes: 20 }
   review: { instructions_file: .github/rebot/review.md }
   ask: { enabled: true, min_role: write, instructions: "Answer briefly." }
+  run: { enabled: true }
+workflows:
+  typecheck: { file: typecheck.yml, summary: Type-check the pull request. }
+  preview: { file: preview.yml, summary: Deploy a preview., min_role: maintain }
 ```
+
+**Workflows for `run`.** Each entry under `workflows:` names a workflow file
+in `.github/workflows` (a bare `.yml` or `.yaml` file name, not the stub), a
+one-line `summary` shown by `help`, and optionally a `min_role` (default: the
+`run` command's; never below `triage`). Names are lower-case letters, digits,
+`-` and `_`, at most 40 characters. See 5.5 for what the workflow receives.
 
 **Instructions for agent commands.** A repository may add its own
 instructions to the built-in prompt of an agent command, either inline
@@ -771,6 +847,18 @@ A missing config file means only `help` works; the reply explains the setup.
 - **Kind separation.** No job has both the model key and the ability to run
     repository code (4.8). This holds for fork PRs, because the run is always a
     `workflow_dispatch` in the base repository.
+- **Repository workflows.** Kind separation covers rebot's own jobs. A
+    workflow started by `run` (5.5) is the repository's code running with the
+    repository's secrets, `REBOT_LLM_API_KEY` included if the workflow asks
+    for it. rebot guarantees only *which* workflow starts (listed in the
+    default-branch configuration, defined on the default branch), *who* may
+    start it (the role check) and that no comment text reaches it. If the
+    workflow checks out `head_sha` and runs it, a pull request's code runs
+    next to those secrets; for a fork's pull request `run` is then a
+    role-gated "ok to test", and the person who types it vouches for the
+    commit. The user documentation says so. The outcome shown is fixed text
+    chosen by the run's conclusion, so a run cannot inject content into the
+    status comment.
 - **Agent sandbox.** Project agent config is removed, tools are restricted to
     read/grep/glob over the workspace, there is no shell, web or MCP tool, and
     inputs are pre-computed files (4.10). Verified by an acceptance test per
@@ -880,7 +968,8 @@ src/rebot/
   secrets.py       SecretSource implementations
   frontend/        app.py (ASGI app), sink.py (OutcomeSink), status.py
                    (marker and state machine), sanitize.py
-  executors/       base.py (the port), inline.py, local.py, actions.py
+  executors/       base.py (the port), inline.py, local.py, actions.py,
+                   workflow.py (the `run` command, 5.5)
   worker/          cli.py, workspace preparation, redaction.py
   agents/          sandbox.py (profiles, config stripping), providers.py
 .github/workflows/worker.yml     central reusable workflow

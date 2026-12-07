@@ -368,7 +368,16 @@ def test_the_worker_takes_its_secrets_from_the_environment_and_removes_them(
 
 @pytest.mark.parametrize(
     "case",
-    [("lint", Kind.AGENT), ("review", Kind.TOOL), ("help", Kind.TOOL), ("unknown", None)],
+    [
+        ("lint", Kind.AGENT),
+        ("review", Kind.TOOL),
+        ("help", Kind.TOOL),
+        ("unknown", None),
+        # `run` belongs to the frontend; a hand-dispatched stub job must not reach a handler.
+        ("run", Kind.TOOL),
+        ("run", Kind.AGENT),
+        ("run", None),
+    ],
 )
 def test_a_job_is_refused_where_another_kind_was_expected(origin, job, tmp_path, case):
     # A tool command must never run where the model key is present.

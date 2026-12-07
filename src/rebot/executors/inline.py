@@ -82,6 +82,10 @@ class InlineExecutor:
             for spec in REGISTRY.values()
             if config is None or config.command(spec.name).enabled
         ]
+        if config is not None and config.command("run").enabled:
+            lines += [
+                f"- `run {name}`: {workflow.summary}" for name, workflow in config.workflows.items()
+            ]
         return "Commands:\n\n" + "\n".join(lines)
 
     async def _status(self, job: Job) -> str:

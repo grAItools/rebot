@@ -55,6 +55,10 @@ follows [Semantic Versioning](https://semver.org/).
 - Agent commands on a pull request receive its title and description as the
     input file `pr.json`; the job envelope gains version 2 to carry them.
 
+- `run <name>` starts one of the repository's own workflows, listed under
+    `workflows:` in `.github/rebot.yml`, and reports how the run ended. The
+    command list itself stays fixed: a repository cannot define commands.
+
 ### Changed
 
 - The built-in agent prompts tell the agent to take line numbers from the

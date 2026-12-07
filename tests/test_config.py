@@ -58,6 +58,53 @@ def test_invalid_files_are_rejected_with_a_readable_message(text, message):
         parse_config(text)
 
 
+WORKFLOWS = VALID + "workflows:\n"
+
+
+def test_workflows_are_listed_for_run_with_their_own_role():
+    config = parse_config(
+        WORKFLOWS
+        + "  typecheck: { file: typecheck.yml, summary: Type-check. }\n"
+        + "  preview: { file: preview.yaml, summary: Preview., min_role: maintain }\n"
+        + "  quick: { file: quick.yml, summary: Quick., min_role: triage }\n"
+    )
+    assert config.workflows["typecheck"].file == "typecheck.yml"
+    assert config.workflow_role("typecheck") is Role.WRITE
+    assert config.workflow_role("preview") is Role.MAINTAIN
+    assert config.workflow_role("quick") is Role.TRIAGE
+    assert parse_config(VALID).workflows == {}
+    raised = parse_config(VALID.replace("commands:", "commands:\n  run: { min_role: admin }"))
+    assert raised.min_role("run") is Role.ADMIN
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ("x: { file: rebot.yml, summary: s }", "cannot be listed"),
+        ("x: { file: Rebot.YML, summary: s }", "name of a .yml"),
+        ("x: { file: REBOT.yml, summary: s }", "cannot be listed"),
+        ("x: { file: ../ci.yml, summary: s }", "name of a .yml"),
+        ("x: { file: sub/ci.yml, summary: s }", "name of a .yml"),
+        ("x: { file: ci.txt, summary: s }", "name of a .yml"),
+        ("x: { file: .yml, summary: s }", "name of a .yml"),
+        ("x: { file: ci.yml }", "summary"),
+        ("x: { file: ci.yml, summary: s, min_role: read }", "cannot be lower than triage"),
+        ("x: { file: ci.yml, summary: s, min_role: boss }", "unknown role"),
+        ("x: { file: ci.yml, summary: s, run: make }", "run"),
+        ("Bad Name: { file: ci.yml, summary: s }", "workflow 'Bad Name'"),
+        ("-x: { file: ci.yml, summary: s }", "workflow '-x'"),
+    ],
+)
+def test_bad_workflow_entries_are_rejected(entry, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_config(WORKFLOWS + f"  {entry}\n")
+
+
+def test_run_cannot_be_opened_below_the_heavy_floor():
+    with pytest.raises(ConfigError, match="cannot be lower than triage"):
+        parse_config(VALID.replace("commands:", "commands:\n  run: { min_role: read }"))
+
+
 def test_inline_commands_cannot_be_opened_below_the_reply_floor():
     with pytest.raises(ConfigError, match="cannot be lower than triage"):
         parse_config(VALID + "  help: { min_role: read }\n")

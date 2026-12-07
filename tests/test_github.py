@@ -277,6 +277,17 @@ def test_a_run_is_cancelled_and_a_finished_one_is_left_alone(api, client):
         asyncio.run(client.cancel_run("octo/repo", 77))
 
 
+def test_a_run_is_read_by_its_id(api, client):
+    path = "/repos/octo/repo/actions/runs/77"
+    api.on("GET", path, ok({"id": 77, "status": "completed"}))
+    assert asyncio.run(client.get_run("octo/repo", 77)) == {"id": 77, "status": "completed"}
+    api.on("GET", path, NOT_FOUND)
+    assert asyncio.run(client.get_run("octo/repo", 77)) is None
+    api.on("GET", path, ok({"message": "boom"}, 500))
+    with pytest.raises(RequestFailed):
+        asyncio.run(client.get_run("octo/repo", 77))
+
+
 def test_every_installed_repository_is_listed(api, client):
     installations = [
         {"id": 4, "suspended_at": "2026-01-01T00:00:00Z"},

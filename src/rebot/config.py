@@ -12,10 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from rebot.agents.providers import Agent, UnsupportedProviderError, provider_env
 from rebot.commands import REGISTRY
+from rebot.commands.builtin import WORKFLOW_NAME
 from rebot.models import Kind, Tier
 from rebot.roles import HEAVY_COMMAND_FLOOR, REPLY_FLOOR, Role
 
 CONFIG_PATH = ".github/rebot.yml"
+STUB_WORKFLOW_FILE = "rebot.yml"
+"""The workflow in each repository that runs rebot's own worker."""
 
 # Longest instructions a repository may give an agent command, inline or in a file.
 MAX_INSTRUCTIONS_CHARS = 16_000
@@ -28,6 +31,16 @@ class ConfigError(Exception):
 
 class _Model(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+def _role_by_name(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return Role[value.upper()]
+        except KeyError:
+            names = ", ".join(role.name.lower() for role in Role)
+            raise ValueError(f"unknown role {value!r}; expected one of: {names}") from None
+    return value
 
 
 class Limits(_Model):
@@ -69,15 +82,37 @@ class CommandConfig(_Model):
             raise ValueError("give either instructions or instructions_file, not both")
         return self
 
-    @field_validator("min_role", mode="before")
+    _role = field_validator("min_role", mode="before")(_role_by_name)
+
+
+class WorkflowConfig(_Model):
+    """One of the repository's own workflows that ``run`` may start."""
+
+    file: str
+    """File name of the workflow in ``.github/workflows``."""
+    summary: str = Field(min_length=1, max_length=200)
+    """One line shown by ``help``."""
+    min_role: Role | None = None
+    """Overrides the ``run`` command's minimum role for this workflow."""
+
+    _role = field_validator("min_role", mode="before")(_role_by_name)
+
+    @field_validator("file")
     @classmethod
-    def _role_by_name(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            try:
-                return Role[value.upper()]
-            except KeyError:
-                names = ", ".join(role.name.lower() for role in Role)
-                raise ValueError(f"unknown role {value!r}; expected one of: {names}") from None
+    def _workflow_file(cls, value: str) -> str:
+        path = PurePosixPath(value)
+        plain = value.isprintable() and "\\" not in value and path.name == value
+        if not plain or path.suffix not in {".yml", ".yaml"} or not path.stem:
+            raise ValueError("must be the name of a .yml or .yaml file in .github/workflows")
+        if value.lower() == STUB_WORKFLOW_FILE:
+            raise ValueError(f"{STUB_WORKFLOW_FILE} runs rebot's own commands and cannot be listed")
+        return value
+
+    @field_validator("min_role")
+    @classmethod
+    def _above_floor(cls, value: Role | None) -> Role | None:
+        if value is not None and value < HEAVY_COMMAND_FLOOR:
+            raise ValueError(f"cannot be lower than {HEAVY_COMMAND_FLOOR.name.lower()}")
         return value
 
 
@@ -91,6 +126,7 @@ class RepoConfig(_Model):
     base_url: str | None = None
     limits: Limits = Limits()
     commands: dict[str, CommandConfig] = Field(default_factory=dict)
+    workflows: dict[str, WorkflowConfig] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -106,10 +142,16 @@ class RepoConfig(_Model):
                 command.instructions is not None or command.instructions_file is not None
             ):
                 raise ValueError(f"command {name!r}: only agent commands take instructions")
-            floor = HEAVY_COMMAND_FLOOR if spec.tier is Tier.HEAVY else REPLY_FLOOR
+            floor = REPLY_FLOOR if spec.tier is Tier.INLINE else HEAVY_COMMAND_FLOOR
             if command.min_role is not None and command.min_role < floor:
                 raise ValueError(
                     f"command {name!r}: min_role cannot be lower than {floor.name.lower()}"
+                )
+        for name in self.workflows:
+            if WORKFLOW_NAME.fullmatch(name) is None:
+                raise ValueError(
+                    f"workflow {name!r}: a name is at most 40 lower-case letters, digits, "
+                    "`-` and `_`, and starts with a letter or digit"
                 )
         return self
 
@@ -120,6 +162,10 @@ class RepoConfig(_Model):
     def min_role(self, name: str) -> Role:
         """Return the minimum role needed to run the registered command ``name``."""
         return self.command(name).min_role or REGISTRY[name].min_role
+
+    def workflow_role(self, name: str) -> Role:
+        """Return the minimum role needed to start the listed workflow ``name``."""
+        return self.workflows[name].min_role or self.min_role("run")
 
 
 def parse_config(text: str) -> RepoConfig:

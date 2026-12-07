@@ -25,7 +25,7 @@ from rebot.frontend.status import Marker, MarkerError, parse_marker, render_comm
 from rebot.github import ConfigFile, GitHubClient
 from rebot.grammar import find_mention
 from rebot.models import Job, JobOutcome, JobState, Kind, Result, Tier
-from rebot.roles import REPLY_FLOOR
+from rebot.roles import REPLY_FLOOR, Role
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +69,8 @@ class _Accepted:
     args: Args
     file: ConfigFile
     config: RepoConfig
+    min_role: Role
+    """The role the commenter needs; for ``run`` it is the workflow's."""
 
 
 def _request_from(payload: Mapping[str, Any], bot_name: str) -> tuple[_Request, str, str] | None:
@@ -165,7 +167,7 @@ class Pipeline:
             rejection = str(error)
 
         role = await self._client.get_role(request.repo, request.commenter)
-        required = accepted.config.min_role(accepted.spec.name) if accepted else REPLY_FLOOR
+        required = accepted.min_role if accepted else REPLY_FLOOR
         if role < max(required, REPLY_FLOOR):
             await self._client.add_reaction(request.repo, request.comment_id, REACTION_DENIED)
             return None
@@ -214,7 +216,19 @@ class Pipeline:
                 f"`{spec.name}` has no command configured: set `commands.{spec.name}.run` "
                 f"in `{CONFIG_PATH}`."
             )
-        return _Accepted(spec, args, file, config)
+        min_role = config.min_role(spec.name)
+        if spec.tier is Tier.WORKFLOW:
+            name = args["name"]
+            workflow = config.workflows.get(name)
+            if workflow is None:
+                listed = ", ".join(f"`{known}`" for known in config.workflows) or "none"
+                raise _RejectedError(
+                    f"No workflow called `{name}` is listed in `{CONFIG_PATH}`. Listed: {listed}."
+                )
+            # The file name comes from the configuration, never from the comment.
+            args = {"name": name, "file": workflow.file}
+            min_role = config.workflow_role(name)
+        return _Accepted(spec, args, file, config, min_role)
 
     async def _acknowledge(
         self, request: _Request, accepted: _Accepted, executor_name: str
@@ -249,7 +263,7 @@ class Pipeline:
                     }
             job_id = uuid.uuid4().hex
             what = _one_line(spec.describe(args))
-            if head_sha and spec.tier is Tier.HEAVY:
+            if head_sha and spec.tier is not Tier.INLINE:
                 what += f" of `{head_sha[:7]}`"
             if spec.kind is Kind.AGENT:
                 what += f" · agent `{config.agent.value}`"

@@ -124,6 +124,68 @@ Do not point the agent at other files for its instructions ("follow
 whoever opens a pull request could then instruct it. Write what the agent
 should do in the instructions themselves.
 
+## Starting your own workflows with `run`
+
+rebot's command list is fixed; a repository cannot add commands. What it can
+do is let the bot start its own GitHub Actions workflows: `@rebot run <name>`
+starts a workflow that the repository has listed, and the bot's comment shows
+whether the run is queued, running or finished, with a link to it.
+
+List the workflows in `.github/rebot.yml`:
+
+```yaml
+workflows:
+  typecheck: { file: typecheck.yml, summary: Type-check the pull request. }
+  preview: { file: preview.yml, summary: Deploy a preview., min_role: maintain }
+```
+
+- `file` is a file name in `.github/workflows`. `summary` is shown by `help`.
+- `min_role` is optional. Without it the `run` command's role applies
+    (`write`, or `commands.run.min_role`). It cannot be lower than `triage`.
+- `commands: { run: { enabled: false } }` turns `run` off.
+
+The workflow must accept a manual dispatch with one input called `rebot`:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      rebot: { description: Set by rebot, required: false }
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    env:
+      HEAD_SHA: ${{ fromJSON(inputs.rebot).head_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { ref: "${{ env.HEAD_SHA }}", persist-credentials: false }
+      - run: uv run mypy src
+```
+
+The input is a JSON object with `version`, `name`, `job_id`, `issue_number`,
+`is_pull_request`, `head_sha`, `base_sha` and `requester`. The two commits are
+`null` when the command was written on an issue. Nothing else from the comment
+is passed on: `run` takes the name and no other argument.
+
+What rebot guarantees, and what it does not:
+
+- The workflow that starts is one the default branch's configuration lists,
+    and its definition is the default branch's. A pull request cannot change
+    either.
+- Only people with the required role can start it.
+- The bot reports the run's conclusion in fixed words. It reads no output from
+    the run. If the workflow should say more, let it post its own comment.
+- **What the workflow does is yours to secure.** It runs with your
+    repository's secrets and whatever permissions it declares. If it checks out
+    `head_sha` and runs that code, the pull request's code runs next to those
+    secrets. For a pull request from a fork, typing `run` is therefore an "ok
+    to test": look at the commit first. Give such workflows no secrets and
+    minimal `permissions:`, or a higher `min_role`.
+- The limit on concurrent jobs does not count these runs. Use `concurrency:`
+    in the workflow if repeated runs should replace each other.
+- If the bot loses track of a run (it restarted at the wrong moment), it says
+    so and does not start the workflow again.
+
 ## Heavy commands on your machine
 
 With `REBOT_EXECUTOR_HEAVY=local` the worker runs on the frontend's host.

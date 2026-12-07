@@ -7,12 +7,13 @@ from rebot.roles import HEAVY_COMMAND_FLOOR, REPLY_FLOOR, Role
 
 
 def test_registry_holds_the_designed_commands():
-    assert list(REGISTRY) == ["help", "status", "cancel", "lint", "docs", "risk", "review", "ask"]
+    names = ["help", "status", "cancel", "lint", "docs", "risk", "review", "ask", "run"]
+    assert list(REGISTRY) == names
 
 
 def test_every_default_role_respects_its_floor():
     for spec in REGISTRY.values():
-        floor = HEAVY_COMMAND_FLOOR if spec.tier is Tier.HEAVY else REPLY_FLOOR
+        floor = REPLY_FLOOR if spec.tier is Tier.INLINE else HEAVY_COMMAND_FLOOR
         assert spec.min_role >= floor, spec.name
 
 

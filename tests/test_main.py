@@ -4,11 +4,11 @@ import json
 import pytest
 
 from rebot.executors.actions import ActionsExecutor
-from rebot.executors.base import ExecutorError
+from rebot.executors.base import ExecutorError, Ingress
 from rebot.executors.inline import job_ref
 from rebot.executors.local import LocalExecutor
 from rebot.executors.unavailable import UNAVAILABLE_MESSAGE, UnavailableExecutor
-from rebot.frontend.main import SettingsError, build_app, heavy_executor
+from rebot.frontend.main import SettingsError, build_app, heavy_executor, merge_ingress
 from rebot.frontend.sink import StatusCommentSink
 from rebot.models import JobHandle, JobState, OpenJob
 
@@ -82,6 +82,46 @@ def test_the_actions_executor_is_selected_and_receives_workflow_runs(github):
     executor = heavy_executor({"REBOT_EXECUTOR_HEAVY": "actions"}, github, sink, BOT)
     assert isinstance(executor, ActionsExecutor)
     assert "/webhook" in routes(build_app(BASE | {"REBOT_EXECUTOR_HEAVY": "actions"}, github))
+
+
+def test_every_executor_that_wants_an_event_receives_it(caplog):
+    received: list[str] = []
+
+    class Wants:
+        def __init__(self, label, events, *, fails=False):
+            self._label, self._events, self._fails = label, events, fails
+
+        def ingress(self) -> Ingress:
+            return dict.fromkeys(self._events, self._handle)
+
+        async def _handle(self, payload):
+            if self._fails:
+                raise RuntimeError("boom")
+            received.append(f"{self._label}:{payload['n']}")
+
+    merged = merge_ingress(
+        [
+            Wants("broken", ["workflow_run"], fails=True).ingress(),
+            Wants("actions", ["workflow_run"]).ingress(),
+            Wants("workflow", ["workflow_run", "other"]).ingress(),
+            Wants("inline", []).ingress(),
+        ]
+    )
+    assert set(merged) == {"workflow_run", "other"}
+
+    async def deliver() -> None:
+        await merged["workflow_run"]({"n": 1})
+        await merged["other"]({"n": 2})
+
+    asyncio.run(deliver())
+    assert received == ["actions:1", "workflow:1", "workflow:2"]
+    assert "a handler for workflow_run failed" in caplog.text
+
+
+def test_run_is_available_whatever_runs_the_heavy_commands(github):
+    for heavy in ("", "actions"):
+        app = build_app(BASE | {"REBOT_EXECUTOR_HEAVY": heavy}, github)
+        assert "/webhook" in routes(app)
 
 
 def test_the_recovery_interval_is_a_setting(github):

@@ -68,6 +68,8 @@ class FakeGitHub:
         self.runs: list[dict[str, Any]] = []
         self.artifacts: dict[int, bytes] = {}
         self.cancelled_runs: list[int] = []
+        self.run: dict[str, Any] | None = None
+        """What ``get_run`` answers."""
         self.repositories = ["octo/repo"]
         self.failed_deliveries: list[int] = []
         self.redelivered: list[int] = []
@@ -149,6 +151,10 @@ class FakeGitHub:
     async def cancel_run(self, repo: str, run_id: int) -> None:
         self.calls.append(("cancel_run", repo, run_id))
         self.cancelled_runs.append(run_id)
+
+    async def get_run(self, repo: str, run_id: int) -> dict[str, Any] | None:
+        self.calls.append(("get_run", repo, run_id))
+        return self.run
 
     async def list_repositories(self) -> list[str]:
         return self.repositories

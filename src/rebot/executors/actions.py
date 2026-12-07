@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from rebot.config import CONFIG_PATH
+from rebot.config import CONFIG_PATH, STUB_WORKFLOW_FILE
 from rebot.executors.base import ExecutorError, Ingress
 from rebot.executors.inline import job_ref
 from rebot.frontend.sink import OutcomeSink
@@ -27,7 +27,6 @@ from rebot.models import Job, JobHandle, JobOutcome, JobRef, JobState, OpenJob, 
 
 logger = logging.getLogger(__name__)
 
-STUB_WORKFLOW_FILE = "rebot.yml"
 STUB_WORKFLOW_PATH = f".github/workflows/{STUB_WORKFLOW_FILE}"
 RUN_NAME_PREFIX = "rebot "
 ARTIFACT_NAME = "rebot-result"

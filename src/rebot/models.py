@@ -17,6 +17,8 @@ class Tier(StrEnum):
 
     INLINE = "inline"
     HEAVY = "heavy"
+    WORKFLOW = "workflow"
+    """One of the repository's own workflows, started by ``run``."""
 
 
 class Kind(StrEnum):

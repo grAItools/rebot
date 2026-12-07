@@ -1,5 +1,7 @@
 """The commands rebot ships with. See the table in section 4.1 of ``docs/design.md``."""
 
+import re
+
 from rebot.commands.registry import Args, CommandSpec, Registry, UsageError
 from rebot.models import Kind, Tier
 from rebot.roles import Role
@@ -12,6 +14,9 @@ MAX_ASK_PROMPT_BYTES = 8 * 1024
 MAX_ECHOED_PROMPT_CHARS = 200
 
 REVIEW_DEPTHS = ("shallow", "deep")
+
+# What a repository may call a workflow it lists for `run`.
+WORKFLOW_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 
 def _no_args(command: str) -> "_NoArgs":
@@ -55,6 +60,13 @@ def _parse_ask(text: str) -> Args:
     if len(text.encode()) > MAX_ASK_PROMPT_BYTES:
         raise UsageError(f"The prompt is too long; the limit is {MAX_ASK_PROMPT_BYTES // 1024} KB.")
     return {"prompt": text}
+
+
+def _parse_run(text: str) -> Args:
+    name = text.lower()
+    if WORKFLOW_NAME.fullmatch(name) is None:
+        raise UsageError("Usage: `run <name>`, with a name listed by `help`.")
+    return {"name": name}
 
 
 def _describe_ask(args: Args) -> str:
@@ -147,6 +159,16 @@ REGISTRY = Registry(
             pr_only=False,
             parse_args=_parse_ask,
             describe=_describe_ask,
+        ),
+        CommandSpec(
+            name="run",
+            summary="Start a workflow this repository has listed: `run NAME`.",
+            tier=Tier.WORKFLOW,
+            kind=None,
+            min_role=Role.WRITE,
+            pr_only=False,
+            parse_args=_parse_run,
+            describe=lambda args: f"workflow `{args['name']}`",
         ),
     ]
 )
