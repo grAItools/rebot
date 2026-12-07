@@ -10,7 +10,7 @@ import hashlib
 import hmac
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import Any, Protocol
 
@@ -50,6 +50,12 @@ class Comment:
     id: int
     body: str
     updated_at: datetime
+    author: str = ""
+    """Login of the account that posted it."""
+
+
+class WorkflowUnavailableError(Exception):
+    """A workflow could not be dispatched: it is missing, disabled or rejected the inputs."""
 
 
 @dataclass(frozen=True)
@@ -112,8 +118,48 @@ class GitHubClient(Protocol):
         """Return a short-lived token with read-only access to ``repo`` alone."""
         ...
 
+    async def get_default_branch(self, repo: str) -> str:
+        """Return the name of the repository's default branch."""
+        ...
+
+    async def dispatch_workflow(
+        self, repo: str, workflow: str, ref: str, inputs: dict[str, str]
+    ) -> tuple[int, str]:
+        """Start a ``workflow_dispatch`` run and return its id and web address.
+
+        Raises:
+            WorkflowUnavailableError: If GitHub refuses the dispatch because
+                the workflow is missing or disabled or the inputs do not fit.
+        """
+        ...
+
+    async def list_workflow_runs(
+        self, repo: str, workflow: str, since: datetime
+    ) -> list[dict[str, Any]]:
+        """Return the workflow's dispatched runs created since ``since``, newest first.
+
+        Each item is a ``workflow_run`` object as the REST API returns it. At
+        most one page (100 runs) is returned.
+        """
+        ...
+
+    async def download_artifact(
+        self, repo: str, run_id: int, name: str, max_bytes: int
+    ) -> bytes | None:
+        """Return the zip archive of a run's artifact called ``name``.
+
+        Returns ``None`` when the run has no such artifact, when it has
+        expired, or when it is larger than ``max_bytes``.
+        """
+        ...
+
+    async def cancel_run(self, repo: str, run_id: int) -> None:
+        """Ask GitHub to cancel a run. Cancelling a finished run is a no-op."""
+        ...
+
 
 _PAGE_SIZE = 100
+_API_ROOT = "https://api.github.com"
 
 # What a worker's token may do: read one repository, nothing else.
 _READ_PERMISSIONS = {"contents": "read", "pull_requests": "read", "issues": "read"}
@@ -128,6 +174,7 @@ def _comment(data: dict[str, Any]) -> Comment:
         id=data["id"],
         body=data["body"] or "",
         updated_at=datetime.fromisoformat(data["updated_at"]),
+        author=(data.get("user") or {}).get("login", ""),
     )
 
 
@@ -156,6 +203,7 @@ class AppClient:
             async_transport=transport,
             http_cache=False,
         )
+        self._transport = transport
         self._installations: dict[str, int] = {}
         self._clients: dict[int, GitHub[Any]] = {}
 
@@ -268,17 +316,25 @@ class AppClient:
             raise
         return ConfigFile(text=base64.b64decode(data["content"]).decode(), sha=sha)
 
-    async def mint_read_token(self, repo: str) -> str:
-        """Return a short-lived token with read-only access to ``repo`` alone."""
+    async def _mint_token(self, repo: str, permissions: dict[str, str]) -> str:
         installation_id = await self._installation_id(repo)
         data = await self._call(
             self._app,
             "POST",
             f"/app/installations/{installation_id}/access_tokens",
-            json={"repositories": [repo.split("/", 1)[1]], "permissions": _READ_PERMISSIONS},
+            json={"repositories": [repo.split("/", 1)[1]], "permissions": permissions},
         )
         token: str = data["token"]
         return token
+
+    async def mint_read_token(self, repo: str) -> str:
+        """Return a short-lived token with read-only access to ``repo`` alone."""
+        return await self._mint_token(repo, _READ_PERMISSIONS)
+
+    async def get_default_branch(self, repo: str) -> str:
+        """Return the name of the repository's default branch."""
+        branch: str = (await self._repo(repo, "GET", ""))["default_branch"]
+        return branch
 
     async def dispatch_workflow(
         self, repo: str, workflow: str, ref: str, inputs: dict[str, str]
@@ -293,11 +349,81 @@ class AppClient:
 
         Returns:
             The new run's id and its web address.
+
+        Raises:
+            WorkflowUnavailableError: If GitHub answers ``404`` or ``422``.
         """
-        data = await self._repo(
-            repo,
-            "POST",
-            f"/actions/workflows/{workflow}/dispatches",
-            json={"ref": ref, "inputs": inputs},
-        )
+        try:
+            data = await self._repo(
+                repo,
+                "POST",
+                f"/actions/workflows/{workflow}/dispatches",
+                json={"ref": ref, "inputs": inputs},
+            )
+        except RequestFailed as error:
+            status = error.response.status_code
+            if status in {HTTPStatus.NOT_FOUND, HTTPStatus.UNPROCESSABLE_ENTITY}:
+                raise WorkflowUnavailableError(f"GitHub answered {status}") from error
+            raise
         return data["workflow_run_id"], data["html_url"]
+
+    async def list_workflow_runs(
+        self, repo: str, workflow: str, since: datetime
+    ) -> list[dict[str, Any]]:
+        """Return the workflow's dispatched runs created since ``since``, newest first."""
+        params: dict[str, str | int] = {
+            "event": "workflow_dispatch",
+            "created": f">={since.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            "per_page": _PAGE_SIZE,
+        }
+        try:
+            data = await self._repo(
+                repo, "GET", f"/actions/workflows/{workflow}/runs", params=params
+            )
+        except RequestFailed as error:
+            if _is_not_found(error):
+                return []
+            raise
+        runs: list[dict[str, Any]] = data["workflow_runs"]
+        return runs
+
+    async def download_artifact(
+        self, repo: str, run_id: int, name: str, max_bytes: int
+    ) -> bytes | None:
+        """Return the zip archive of a run's artifact called ``name``.
+
+        GitHub answers the download with a redirect to a short-lived address
+        on another host. The redirect is followed by hand, without any
+        credentials, so the installation token never leaves GitHub's API.
+        """
+        listing = await self._repo(
+            repo, "GET", f"/actions/runs/{run_id}/artifacts", params={"name": name}
+        )
+        artifacts = [item for item in listing["artifacts"] if not item.get("expired")]
+        if not artifacts or artifacts[0]["size_in_bytes"] > max_bytes:
+            return None
+        token = await self._mint_token(repo, {"actions": "read"})
+        url = f"{_API_ROOT}/repos/{repo}/actions/artifacts/{artifacts[0]['id']}/zip"
+        headers = {"Authorization": f"Bearer {token}", "X-GitHub-Api-Version": REST_API_VERSION}
+        async with httpx2.AsyncClient(transport=self._transport, follow_redirects=False) as http:
+            redirect = await http.get(url, headers=headers)
+            location = redirect.headers.get("Location")
+            if redirect.status_code != HTTPStatus.FOUND or not location:
+                return None
+            async with http.stream("GET", location) as response:
+                if response.status_code != HTTPStatus.OK:
+                    return None
+                received = bytearray()
+                async for chunk in response.aiter_bytes():
+                    received += chunk
+                    if len(received) > max_bytes:
+                        return None
+        return bytes(received)
+
+    async def cancel_run(self, repo: str, run_id: int) -> None:
+        """Ask GitHub to cancel a run. Cancelling a finished run is a no-op."""
+        try:
+            await self._repo(repo, "POST", f"/actions/runs/{run_id}/cancel")
+        except RequestFailed as error:
+            if error.response.status_code != HTTPStatus.CONFLICT:
+                raise

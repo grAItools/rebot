@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from rebot.commands import REGISTRY
 from rebot.config import ConfigError, parse_config
+from rebot.executors.base import Ingress
 from rebot.frontend.sink import OutcomeSink
 from rebot.frontend.status import MarkerError, comment_header, parse_marker
 from rebot.github import GitHubClient
@@ -40,8 +41,12 @@ class InlineExecutor:
         await self._sink.report(job_ref(job), JobOutcome(JobState.DONE, result=result))
         return JobHandle(executor=self.name)
 
-    async def cancel(self, handle: JobHandle) -> None:
-        """Do nothing: an inline job has finished by the time it has a handle."""
+    async def cancel(self, job: OpenJob) -> None:
+        """Do nothing: an inline job has finished by the time anyone can name it."""
+
+    def ingress(self) -> Ingress:
+        """Return nothing: inline jobs report before `submit` returns."""
+        return {}
 
     async def recover(self, open_jobs: Sequence[OpenJob]) -> None:
         """Fail open inline jobs; they do not survive a restart."""

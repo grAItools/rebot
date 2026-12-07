@@ -33,7 +33,7 @@ module's docstrings are the detailed reference.
 | `rebot.worker.redaction`  | `contains_secret`, `redact`                                         |
 | `rebot.frontend.sanitize` | `sanitize_result`                                                   |
 | `rebot.frontend.status`   | `Marker`, `parse_marker`, `MarkerError`, `render_comment`           |
-| `rebot.executors.actions` | `make_tag`, `parse_tag`, `job_ref_from_run`                         |
+| `rebot.executors.actions` | `ActionsExecutor`, `make_tag`, `parse_tag`, `job_ref_from_run`      |
 
 ## Entry points
 

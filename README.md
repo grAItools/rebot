@@ -16,9 +16,9 @@ Claude Code or opencode as the coding agent.
 **Status: pre-alpha.** A comment is handled end to end in tests: webhook,
 authorisation, acknowledgement, a worker run by the local executor, and the
 result on the status comment. The frontend can be
-[run against a registered App](docs/running.md), where quick commands work;
-the GitHub Actions executor is not implemented yet, and the frontend has not
-been exercised against GitHub outside tests.
+[run against a registered App](docs/running.md), where quick commands work
+and have been checked on GitHub. The GitHub Actions executor and its workflows
+are implemented and tested against mocks, but have not run on GitHub yet.
 
 ## Installation
 

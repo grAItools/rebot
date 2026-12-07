@@ -69,3 +69,21 @@ def test_webhooks_need_a_secret(github):
     pipeline = Pipeline(github, StatusCommentSink(github), {}, "rebot")
     with pytest.raises(ValueError, match="webhook secret"):
         create_app(pipeline, None)
+
+
+def test_events_an_executor_asked_for_reach_its_handler(github):
+    received = []
+
+    async def on_run(payload):
+        received.append(payload)
+
+    sink = StatusCommentSink(github)
+    executors = {Tier.INLINE: InlineExecutor(github, sink)}
+    pipeline = Pipeline(github, sink, executors, "rebot")
+    app = create_app(pipeline, SECRET, {"workflow_run": on_run})
+    response = post(app, {"workflow_run": {"id": 1}}, event="workflow_run")
+    assert response.json() == {"status": "accepted"}
+    assert received == [{"workflow_run": {"id": 1}}]
+    assert post(app, {}, event="workflow_run", signed_with="wrong").status_code == 401
+    assert received == [{"workflow_run": {"id": 1}}]
+    assert post(app, {}, event="push").json() == {"status": "ignored"}

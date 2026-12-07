@@ -62,11 +62,31 @@ without at least the triage role gets a 👎 reaction and no reply.
 | `REBOT_PRIVATE_KEY_FILE` | yes      | Path to the App's private key; `REBOT_PRIVATE_KEY` holds it inline |
 | `REBOT_WEBHOOK_SECRET`   | yes      | The App's webhook secret                                           |
 | `REBOT_BOT_NAME`         | yes      | The mention name, without `@`                                      |
-| `REBOT_EXECUTOR_HEAVY`   | no       | `local`, or unset: heavy commands are then refused                 |
+| `REBOT_EXECUTOR_HEAVY`   | no       | `actions`, `local`, or unset: heavy commands are then refused      |
 | `REBOT_JOBS_DIR`         | local    | Directory for per-job files                                        |
 | `REBOT_LOCAL_LAUNCHER`   | no       | Command prefix that runs the worker in a container                 |
 | `REBOT_LOCAL_UNSAFE`     | no       | `1` allows commands that run repository code without a launcher    |
 | `REBOT_MODEL_KEYS_FILE`  | no       | JSON file mapping `owner/repo` to that repository's model API key  |
+
+## Heavy commands on GitHub Actions
+
+With `REBOT_EXECUTOR_HEAVY=actions` each heavy command runs as a workflow run
+in the repository that asked. The repository needs, on its default branch:
+
+1. `.github/rebot.yml`, as above.
+1. The stub workflow: copy `deploy/stub/rebot.yml` from the rebot repository
+    to `.github/workflows/rebot.yml`. Keep the file name and the input names.
+1. For agent commands, a repository secret `REBOT_LLM_API_KEY` holding the
+    model API key.
+1. An Actions policy that allows the `grAItools/rebot` reusable workflow and
+    the actions it uses.
+
+A repository without the stub gets these steps as the reply to its first
+heavy command. The stub's `permissions` block is the most a job can do in the
+repository; the frontend never sees the model key.
+
+This path has not been run on GitHub yet; see section 14 of the
+[design](design.md).
 
 ## Heavy commands on your machine
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from rebot.executors import Executor
+from rebot.executors.actions import ActionsExecutor
 from rebot.executors.inline import InlineExecutor
 from rebot.executors.local import LocalExecutor
 from rebot.executors.unavailable import UnavailableExecutor
@@ -41,13 +42,19 @@ def _private_key(env: Mapping[str, str]) -> str:
     return Path(_required(env, "REBOT_PRIVATE_KEY_FILE")).read_text(encoding="utf-8")
 
 
-def heavy_executor(env: Mapping[str, str], client: GitHubClient, sink: OutcomeSink) -> Executor:
+def heavy_executor(
+    env: Mapping[str, str], client: GitHubClient, sink: OutcomeSink, bot_login: str
+) -> Executor:
     """Return the executor for heavy commands that ``REBOT_EXECUTOR_HEAVY`` names."""
     choice = env.get("REBOT_EXECUTOR_HEAVY", "")
     if not choice:
         return UnavailableExecutor()
+    if choice == "actions":
+        return ActionsExecutor(client, sink, bot_login)
     if choice != "local":
-        raise SettingsError(f"REBOT_EXECUTOR_HEAVY={choice!r} is not supported; use `local`")
+        raise SettingsError(
+            f"REBOT_EXECUTOR_HEAVY={choice!r} is not supported; use `actions` or `local`"
+        )
     keys: dict[str, str] = {}
     if env.get("REBOT_MODEL_KEYS_FILE"):
         keys = json.loads(Path(env["REBOT_MODEL_KEYS_FILE"]).read_text(encoding="utf-8"))
@@ -75,12 +82,17 @@ def build_app(env: Mapping[str, str] | None = None, client: GitHubClient | None 
     env = os.environ if env is None else env
     bot_name = _required(env, "REBOT_BOT_NAME")
     secret = _required(env, "REBOT_WEBHOOK_SECRET")
+    login = f"{bot_name.lower()}[bot]"
     if client is None:
-        login = f"{bot_name.lower()}[bot]"
         client = AppClient(_required(env, "REBOT_APP_ID"), _private_key(env), login)
     sink = StatusCommentSink(client)
     executors: dict[Tier, Executor] = {
         Tier.INLINE: InlineExecutor(client, sink),
-        Tier.HEAVY: heavy_executor(env, client, sink),
+        Tier.HEAVY: heavy_executor(env, client, sink, login),
     }
-    return create_app(Pipeline(client, sink, executors, bot_name), secret)
+    ingress = {
+        event: handler
+        for executor in executors.values()
+        for event, handler in executor.ingress().items()
+    }
+    return create_app(Pipeline(client, sink, executors, bot_name), secret, ingress)

@@ -1,0 +1,126 @@
+# The reusable workflow every target repository's stub calls. It is the GitHub
+# Actions rendering of the execution policy in src/rebot/policy.py: exactly one
+# of the two jobs runs, and no job both holds the model key and runs
+# repository code. See section 5.2 of docs/design.md.
+name: rebot worker
+
+on:
+  workflow_call:
+    inputs:
+      job:
+        description: Job envelope (JSON)
+        required: true
+        type: string
+    secrets:
+      LLM_API_KEY:
+        description: Model API key, used by agent commands only
+        required: false
+
+permissions: {}
+
+# A dispatched run would otherwise have write access to the default branch's
+# cache, which pull request code in the tool job could poison.
+cache-mode: none
+
+jobs:
+  tool:
+    name: Tool command
+    if: contains(fromJSON('["lint", "docs"]'), fromJSON(inputs.job).command)
+    runs-on: ubuntu-latest
+    # Above the largest per-command timeout a repository can configure; the
+    # worker enforces the configured one.
+    timeout-minutes: 130
+    cache-mode: none
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    concurrency:
+      group: rebot-${{ fromJSON(inputs.job).issue_number }}-${{ fromJSON(inputs.job).command }}
+      cancel-in-progress: true
+    steps:
+      - name: Fetch the worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: rebot
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the worker's dependencies
+        run: python -m pip install --require-hashes --no-deps -r rebot/deploy/worker-requirements.txt
+      - name: Run the job
+        env:
+          REBOT_JOB: ${{ inputs.job }}
+          REBOT_GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: ${{ github.workspace }}/rebot/src
+        run: |
+          printf '%s' "$REBOT_JOB" > "$RUNNER_TEMP/job.json"
+          python -m rebot.worker --kind tool --job "@$RUNNER_TEMP/job.json" \
+            --result "$RUNNER_TEMP/result.json" --workspace "$RUNNER_TEMP/work"
+      - name: Upload the result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebot-result
+          path: ${{ runner.temp }}/result.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+  agent:
+    name: Agent command
+    if: contains(fromJSON('["risk", "review", "ask"]'), fromJSON(inputs.job).command)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    cache-mode: none
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    concurrency:
+      # Repeating a command replaces the older run; questions never cancel each other.
+      group: >-
+        ${{ fromJSON(inputs.job).command == 'ask'
+        && format('rebot-{0}', fromJSON(inputs.job).id)
+        || format('rebot-{0}-{1}', fromJSON(inputs.job).issue_number, fromJSON(inputs.job).command) }}
+      cancel-in-progress: true
+    steps:
+      - name: Fetch the worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: rebot
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the worker's dependencies
+        run: python -m pip install --require-hashes --no-deps -r rebot/deploy/worker-requirements.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install the agent
+        run: |
+          npm ci --prefix rebot/deploy/agent
+          echo "$GITHUB_WORKSPACE/rebot/deploy/agent/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Run the job
+        env:
+          REBOT_JOB: ${{ inputs.job }}
+          REBOT_GITHUB_TOKEN: ${{ github.token }}
+          REBOT_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          PYTHONPATH: ${{ github.workspace }}/rebot/src
+        run: |
+          printf '%s' "$REBOT_JOB" > "$RUNNER_TEMP/job.json"
+          python -m rebot.worker --kind agent --job "@$RUNNER_TEMP/job.json" \
+            --result "$RUNNER_TEMP/result.json" --workspace "$RUNNER_TEMP/work"
+      - name: Upload the result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebot-result
+          path: ${{ runner.temp }}/result.json
+          retention-days: 1
+          if-no-files-found: ignore

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx2
@@ -9,7 +10,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from githubkit.exception import RequestFailed
 
-from rebot.github import REST_API_VERSION, AppClient, ConfigFile, PullRequest
+from rebot.github import (
+    REST_API_VERSION,
+    AppClient,
+    ConfigFile,
+    PullRequest,
+    WorkflowUnavailableError,
+)
 from rebot.roles import Role
 
 NOT_FOUND = httpx2.Response(404, json={"message": "Not Found"})
@@ -163,3 +170,102 @@ def test_a_workflow_is_dispatched_and_the_run_is_returned(api, client):
     run = asyncio.run(client.dispatch_workflow("octo/repo", "rebot.yml", "main", {"tag": "t"}))
     assert run == (77, "https://github.com/run/77")
     assert api.body("POST", path) == {"ref": "main", "inputs": {"tag": "t"}}
+
+
+def test_a_refused_dispatch_is_reported_as_an_unavailable_workflow(api, client):
+    path = "/repos/octo/repo/actions/workflows/rebot.yml/dispatches"
+    for status in (404, 422):
+        api.on("POST", path, ok({"message": "no"}, status))
+        with pytest.raises(WorkflowUnavailableError, match=str(status)):
+            asyncio.run(client.dispatch_workflow("octo/repo", "rebot.yml", "main", {}))
+    api.on("POST", path, ok({"message": "no"}, 500))
+    with pytest.raises(RequestFailed):
+        asyncio.run(client.dispatch_workflow("octo/repo", "rebot.yml", "main", {}))
+
+
+def test_the_default_branch_is_read(api, client):
+    api.on("GET", "/repos/octo/repo", ok({"default_branch": "trunk"}))
+    assert asyncio.run(client.get_default_branch("octo/repo")) == "trunk"
+
+
+def test_comments_carry_their_author(api, client):
+    api.on("GET", "/repos/octo/repo/issues/comments/9", ok(comment(9, "Rebot[bot]")))
+    assert asyncio.run(client.get_comment("octo/repo", 9)).author == "Rebot[bot]"
+
+
+def test_dispatched_runs_of_a_workflow_are_listed(api, client):
+    path = "/repos/octo/repo/actions/workflows/rebot.yml/runs"
+    api.on("GET", path, ok({"workflow_runs": [{"id": 1}]}))
+    since = datetime(2026, 12, 1, 10, 30, tzinfo=UTC)
+    assert asyncio.run(client.list_workflow_runs("octo/repo", "rebot.yml", since)) == [{"id": 1}]
+    (request,) = api.sent("GET", path)
+    assert request.url.params["event"] == "workflow_dispatch"
+    assert request.url.params["created"] == ">=2026-12-01T10:30:00Z"
+    api.on("GET", path, ok({"message": "no such workflow"}, 404))
+    assert asyncio.run(client.list_workflow_runs("octo/repo", "rebot.yml", since)) == []
+    api.on("GET", path, ok({}, 500))
+    with pytest.raises(RequestFailed):
+        asyncio.run(client.list_workflow_runs("octo/repo", "rebot.yml", since))
+
+
+ARTIFACTS = "/repos/octo/repo/actions/runs/77/artifacts"
+ZIP = "/repos/octo/repo/actions/artifacts/3/zip"
+BLOB = "https://blobs.example.net/signed/archive.zip"
+
+
+def download(client, limit=100):
+    return asyncio.run(client.download_artifact("octo/repo", 77, "rebot-result", limit))
+
+
+def listed(size=5, *, expired=False):
+    return ok({"artifacts": [{"id": 3, "size_in_bytes": size, "expired": expired}]})
+
+
+def test_an_artifact_is_downloaded_without_sending_credentials_to_the_redirect(api, client):
+    api.on("GET", ARTIFACTS, listed())
+    api.on("GET", ZIP, httpx2.Response(302, headers={"Location": BLOB}))
+    api.on("GET", "/signed/archive.zip", httpx2.Response(200, content=b"bytes"))
+    assert download(client) == b"bytes"
+    assert api.sent("GET", ARTIFACTS)[0].url.params["name"] == "rebot-result"
+    assert api.sent("GET", ZIP)[0].headers["Authorization"] == "Bearer ghs_token"
+    (blob,) = api.sent("GET", "/signed/archive.zip")
+    assert blob.url.host == "blobs.example.net"
+    assert "Authorization" not in blob.headers
+    tokens = [json.loads(r.content) for r in api.sent("POST", "/app/installations/5/access_tokens")]
+    assert {"repositories": ["repo"], "permissions": {"actions": "read"}} in tokens
+
+
+@pytest.mark.parametrize(
+    ("listing", "redirect", "blob"),
+    [
+        (ok({"artifacts": []}), None, None),
+        (listed(expired=True), None, None),
+        (listed(size=101), None, None),
+        (listed(), httpx2.Response(410), None),
+        (listed(), httpx2.Response(302), None),
+        (listed(), httpx2.Response(302, headers={"Location": BLOB}), httpx2.Response(404)),
+        (
+            listed(),
+            httpx2.Response(302, headers={"Location": BLOB}),
+            httpx2.Response(200, content=b"x" * 101),
+        ),
+    ],
+)
+def test_a_missing_expired_or_oversized_artifact_is_none(api, client, listing, redirect, blob):
+    api.on("GET", ARTIFACTS, listing)
+    if redirect is not None:
+        api.on("GET", ZIP, redirect)
+    if blob is not None:
+        api.on("GET", "/signed/archive.zip", blob)
+    assert download(client) is None
+
+
+def test_a_run_is_cancelled_and_a_finished_one_is_left_alone(api, client):
+    path = "/repos/octo/repo/actions/runs/77/cancel"
+    api.on("POST", path, ok({}, 202))
+    asyncio.run(client.cancel_run("octo/repo", 77))
+    api.on("POST", path, ok({"message": "already completed"}, 409))
+    asyncio.run(client.cancel_run("octo/repo", 77))
+    api.on("POST", path, ok({"message": "boom"}, 500))
+    with pytest.raises(RequestFailed):
+        asyncio.run(client.cancel_run("octo/repo", 77))

@@ -27,7 +27,10 @@ class StubExecutor:
         self.jobs.append(job)
         return JobHandle(self.name, "run-1", "https://example.com/run/1")
 
-    async def cancel(self, handle): ...
+    async def cancel(self, job): ...
+
+    def ingress(self):
+        return {}
 
     async def recover(self, open_jobs): ...
 

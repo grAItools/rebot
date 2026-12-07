@@ -151,10 +151,11 @@ def test_a_running_job_can_be_cancelled(github, origin, make, job):
         handle = await local.submit(job)
         assert await local.active_jobs("octo/repo") == 1
         assert await local.active_jobs("octo/other") == 0
-        await local.cancel(handle)
+        opened = OpenJob(job_ref(job), JobState.RUNNING, handle, 1, job.created_at)
+        await local.cancel(opened)
         assert await local.active_jobs("octo/repo") == 0
-        await local.cancel(handle)
-        await local.cancel(JobHandle("local"))
+        await local.cancel(opened)
+        assert local.ingress() == {}
 
     asyncio.run(scenario())
     assert not parse_marker(github.last).state.is_terminal
@@ -179,10 +180,10 @@ def test_recovery_reports_finished_and_lost_jobs_and_leaves_running_ones(
 
     async def scenario():
         local = make(launcher=SLEEP)
-        handle = await local.submit(running)
+        await local.submit(running)
         await asyncio.sleep(0)
         await local.recover([finished_open, lost_open, running_open])
-        await local.cancel(handle)
+        await local.cancel(running_open)
 
     asyncio.run(scenario())
     bodies = {

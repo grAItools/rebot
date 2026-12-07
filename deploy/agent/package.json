@@ -1,0 +1,9 @@
+{
+  "name": "rebot-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pins the agent CLI the reusable workflow installs.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.337"
+  }
+}

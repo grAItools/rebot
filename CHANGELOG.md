@@ -24,3 +24,16 @@ follows [Semantic Versioning](https://semver.org/).
 - GitHub App manifest and registration guide (`docs/app-registration.md`).
 - GitHub App client, application settings from the environment, and a guide
     to running the frontend (`docs/running.md`).
+- GitHub Actions executor: dispatch of the repository's stub workflow,
+    `workflow_run` webhook handling, validation of runs, result artifacts,
+    recovery and cancellation of runs.
+- Reusable worker workflow (`.github/workflows/worker.yml`), the stub for
+    target repositories (`deploy/stub/rebot.yml`) and hash-locked worker
+    dependencies (`deploy/worker-requirements.txt`, `deploy/agent/`).
+- Worker option `--kind`, which refuses a job of another kind than the
+    environment was prepared for.
+
+### Changed
+
+- `Executor.cancel` takes the open job instead of its handle, and executors
+    declare the webhook events they need through `ingress()`.

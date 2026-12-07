@@ -128,7 +128,9 @@ def test_cancel_is_announced_as_missing(sink, ref, github, job):
     )
     asyncio.run(inline.submit(cancel))
     assert "not implemented" in github.last
-    asyncio.run(inline.cancel(JobHandle("inline")))
+    opened = OpenJob(ref, JobState.QUEUED, JobHandle("inline"), 1, job.created_at)
+    asyncio.run(inline.cancel(opened))
+    assert inline.ingress() == {}
     assert asyncio.run(inline.active_jobs(job.repo)) == 0
 
 

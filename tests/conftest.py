@@ -46,6 +46,9 @@ commands:
 """
 
 
+BOT_LOGIN = "rebot[bot]"
+
+
 class FakeGitHub:
     """An in-memory ``GitHubClient``."""
 
@@ -60,9 +63,14 @@ class FakeGitHub:
         self.calls: list[tuple[Any, ...]] = []
         """Every read made through the client, as ``(method, *arguments)``."""
         self._next_id = 1000
+        self.dispatches: list[tuple[str, str, str, dict[str, str]]] = []
+        self.dispatch_error: Exception | None = None
+        self.runs: list[dict[str, Any]] = []
+        self.artifacts: dict[int, bytes] = {}
+        self.cancelled_runs: list[int] = []
 
     def _store(self, comment_id: int, body: str) -> None:
-        self.comments[comment_id] = Comment(comment_id, body, datetime.now(UTC))
+        self.comments[comment_id] = Comment(comment_id, body, datetime.now(UTC), BOT_LOGIN)
         self.history.append(body)
 
     @property
@@ -110,6 +118,34 @@ class FakeGitHub:
     async def mint_read_token(self, repo: str) -> str:
         self.calls.append(("mint_read_token", repo))
         return "read-token"
+
+    async def get_default_branch(self, repo: str) -> str:
+        self.calls.append(("get_default_branch", repo))
+        return "trunk"
+
+    async def dispatch_workflow(
+        self, repo: str, workflow: str, ref: str, inputs: dict[str, str]
+    ) -> tuple[int, str]:
+        if self.dispatch_error:
+            raise self.dispatch_error
+        self.dispatches.append((repo, workflow, ref, inputs))
+        return 77, "https://github.com/octo/repo/actions/runs/77"
+
+    async def list_workflow_runs(
+        self, repo: str, workflow: str, since: datetime
+    ) -> list[dict[str, Any]]:
+        self.calls.append(("list_workflow_runs", repo, workflow, since))
+        return self.runs
+
+    async def download_artifact(
+        self, repo: str, run_id: int, name: str, max_bytes: int
+    ) -> bytes | None:
+        self.calls.append(("download_artifact", repo, run_id, name, max_bytes))
+        return self.artifacts.get(run_id)
+
+    async def cancel_run(self, repo: str, run_id: int) -> None:
+        self.calls.append(("cancel_run", repo, run_id))
+        self.cancelled_runs.append(run_id)
 
 
 @pytest.fixture

@@ -4,10 +4,16 @@ Nothing here mentions workflows, runs or artifacts: those belong to one
 implementation. See section 4.7 of ``docs/design.md``.
 """
 
-from collections.abc import Sequence
-from typing import Protocol
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, Protocol
 
 from rebot.models import Job, JobHandle, OpenJob
+
+type EventHandler = Callable[[Mapping[str, Any]], Awaitable[None]]
+"""Receives one verified webhook payload."""
+
+type Ingress = Mapping[str, EventHandler]
+"""How outcomes reach an executor: webhook event names and their handlers."""
 
 
 class ExecutorError(Exception):
@@ -31,8 +37,11 @@ class Executor(Protocol):
         """
         ...
 
-    async def cancel(self, handle: JobHandle) -> None:
-        """Stop the job behind ``handle``. Cancelling a finished job is a no-op."""
+    async def cancel(self, job: OpenJob) -> None:
+        """Stop ``job``. Cancelling a finished job is a no-op.
+
+        The executor only stops the work; whoever asked records the new state.
+        """
         ...
 
     async def recover(self, open_jobs: Sequence[OpenJob]) -> None:
@@ -46,4 +55,12 @@ class Executor(Protocol):
 
     async def active_jobs(self, repo: str) -> int:
         """Return how many unfinished jobs ``owner/name`` currently has."""
+        ...
+
+    def ingress(self) -> Ingress:
+        """Return the webhook events this executor needs, with their handlers.
+
+        The frontend verifies each delivery, answers GitHub, then calls the
+        handler. An executor that learns of outcomes by itself returns nothing.
+        """
         ...

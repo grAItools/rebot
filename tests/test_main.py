@@ -3,14 +3,17 @@ import json
 
 import pytest
 
+from rebot.executors.actions import ActionsExecutor
 from rebot.executors.base import ExecutorError
+from rebot.executors.inline import job_ref
 from rebot.executors.local import LocalExecutor
 from rebot.executors.unavailable import UNAVAILABLE_MESSAGE, UnavailableExecutor
 from rebot.frontend.main import SettingsError, build_app, heavy_executor
 from rebot.frontend.sink import StatusCommentSink
-from rebot.models import JobHandle
+from rebot.models import JobHandle, JobState, OpenJob
 
 BASE = {"REBOT_BOT_NAME": "rebot", "REBOT_WEBHOOK_SECRET": "s"}
+BOT = "rebot[bot]"
 
 
 def routes(app):
@@ -43,11 +46,13 @@ def test_missing_settings_are_named(github, missing):
 
 
 def test_heavy_commands_are_refused_when_no_executor_is_configured(github, job):
-    executor = heavy_executor({}, github, StatusCommentSink(github))
+    executor = heavy_executor({}, github, StatusCommentSink(github), BOT)
     assert isinstance(executor, UnavailableExecutor)
     with pytest.raises(ExecutorError, match=UNAVAILABLE_MESSAGE):
         asyncio.run(executor.submit(job))
-    asyncio.run(executor.cancel(JobHandle("none")))
+    opened = OpenJob(job_ref(job), JobState.QUEUED, JobHandle("none"), 1, job.created_at)
+    asyncio.run(executor.cancel(opened))
+    assert executor.ingress() == {}
     asyncio.run(executor.recover([]))
     assert asyncio.run(executor.active_jobs(job.repo)) == 0
 
@@ -62,11 +67,18 @@ def test_the_local_executor_is_configured_from_the_environment(github, tmp_path)
         "REBOT_MODEL_KEYS_FILE": str(keys),
         "REBOT_LOCAL_LAUNCHER": "docker run --rm 'my image'",
     }
-    assert isinstance(heavy_executor(env, github, sink), LocalExecutor)
+    assert isinstance(heavy_executor(env, github, sink, BOT), LocalExecutor)
     assert isinstance(
-        heavy_executor({**env, "REBOT_MODEL_KEYS_FILE": ""}, github, sink), LocalExecutor
+        heavy_executor({**env, "REBOT_MODEL_KEYS_FILE": ""}, github, sink, BOT), LocalExecutor
     )
     with pytest.raises(SettingsError, match="REBOT_JOBS_DIR"):
-        heavy_executor({"REBOT_EXECUTOR_HEAVY": "local"}, github, sink)
+        heavy_executor({"REBOT_EXECUTOR_HEAVY": "local"}, github, sink, BOT)
     with pytest.raises(SettingsError, match="not supported"):
-        heavy_executor({"REBOT_EXECUTOR_HEAVY": "actions"}, github, sink)
+        heavy_executor({"REBOT_EXECUTOR_HEAVY": "remote"}, github, sink, BOT)
+
+
+def test_the_actions_executor_is_selected_and_receives_workflow_runs(github):
+    sink = StatusCommentSink(github)
+    executor = heavy_executor({"REBOT_EXECUTOR_HEAVY": "actions"}, github, sink, BOT)
+    assert isinstance(executor, ActionsExecutor)
+    assert "/webhook" in routes(build_app(BASE | {"REBOT_EXECUTOR_HEAVY": "actions"}, github))

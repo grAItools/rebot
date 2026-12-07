@@ -6,8 +6,9 @@ import sys
 import pytest
 
 from rebot.config import RepoConfig
+from rebot.models import Kind
 from rebot.worker import handlers
-from rebot.worker.cli import main, run_job
+from rebot.worker.cli import KIND_MISMATCH_MESSAGE, main, run_job
 from rebot.worker.handlers import NO_KEY_MESSAGE
 from rebot.worker.redaction import LEAK_MESSAGE
 from rebot.worker.workspace import WorkspaceError, git, prepare
@@ -215,3 +216,28 @@ def test_the_worker_takes_its_secrets_from_the_environment_and_removes_them(
         assert "REBOT_LLM_API_KEY" not in os.environ
         assert "REBOT_GITHUB_TOKEN" not in os.environ
     assert claude.call["env"]["ANTHROPIC_API_KEY"] == KEY
+
+
+@pytest.mark.parametrize(
+    "case",
+    [("lint", Kind.AGENT), ("review", Kind.TOOL), ("help", Kind.TOOL), ("unknown", None)],
+)
+def test_a_job_is_refused_where_another_kind_was_expected(origin, job, tmp_path, case):
+    # A tool command must never run where the model key is present.
+    command, prepared_for = case
+    mismatched = origin.job(job, command=command, args={})
+    result = run_job(
+        mismatched, origin.url, tmp_path / "work", None, KEY, expected_kind=prepared_for
+    )
+    assert (result.status, result.summary_md) == ("error", KIND_MISMATCH_MESSAGE)
+    assert not (tmp_path / "work").exists()
+
+
+def test_the_expected_kind_is_a_command_line_option(origin, job, tmp_path):
+    result_file = tmp_path / "result.json"
+    lint = origin.job(job, command="lint", args={})
+    argv = ["--job", lint.model_dump_json(), "--result", str(result_file)]
+    assert main([*argv, "--repo-url", origin.url, "--kind", "agent"]) == 0
+    assert KIND_MISMATCH_MESSAGE in result_file.read_text(encoding="utf-8")
+    assert main([*argv, "--repo-url", origin.url, "--kind", "tool"]) == 0
+    assert "passed" in result_file.read_text(encoding="utf-8")

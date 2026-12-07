@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from rebot.executors.base import ExecutorError
+from rebot.executors.base import ExecutorError, Ingress
 from rebot.models import Job, JobHandle, OpenJob
 
 UNAVAILABLE_MESSAGE = "This deployment cannot run this command yet: no executor is configured."
@@ -21,7 +21,7 @@ class UnavailableExecutor:
         """
         raise ExecutorError(UNAVAILABLE_MESSAGE)
 
-    async def cancel(self, handle: JobHandle) -> None:
+    async def cancel(self, job: OpenJob) -> None:
         """Do nothing: no job was ever started."""
 
     async def recover(self, open_jobs: Sequence[OpenJob]) -> None:
@@ -30,3 +30,7 @@ class UnavailableExecutor:
     async def active_jobs(self, repo: str) -> int:  # noqa: ARG002
         """Return zero: no job was ever started."""
         return 0
+
+    def ingress(self) -> Ingress:
+        """Return nothing: no job was ever started."""
+        return {}

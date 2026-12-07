@@ -16,7 +16,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from rebot.commands import REGISTRY
-from rebot.executors.base import ExecutorError
+from rebot.executors.base import ExecutorError, Ingress
 from rebot.executors.inline import job_ref
 from rebot.frontend.sink import OutcomeSink
 from rebot.github import GitHubClient
@@ -152,16 +152,16 @@ class LocalExecutor:
         tasks = [running.task for running in self._running.values()]
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def cancel(self, handle: JobHandle) -> None:
+    async def cancel(self, job: OpenJob) -> None:
         """Kill the job's worker, if it is still running."""
-        running = self._running.get(handle.external_id or "")
+        running = self._running.get(job.ref.job_id)
         if running is None:
             return
         running.task.cancel()
         with contextlib.suppress(ProcessLookupError):
             running.process.kill()
         await running.process.wait()
-        self._running.pop(handle.external_id or "", None)
+        self._running.pop(job.ref.job_id, None)
 
     async def recover(self, open_jobs: Sequence[OpenJob]) -> None:
         """Report jobs that finished or were lost while nothing was watching."""
@@ -178,6 +178,10 @@ class LocalExecutor:
     async def active_jobs(self, repo: str) -> int:
         """Return how many workers are running for ``owner/name``."""
         return sum(running.repo == repo for running in self._running.values())
+
+    def ingress(self) -> Ingress:
+        """Return nothing: the executor waits for its own workers."""
+        return {}
 
 
 def _outcome(job_id: str, job_dir: Path) -> JobOutcome:

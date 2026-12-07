@@ -289,10 +289,10 @@ class Executor(Protocol):
     name: str
 
     async def submit(self, job: Job) -> JobHandle: ...
-    async def cancel(self, handle: JobHandle) -> None: ...
+    async def cancel(self, job: OpenJob) -> None: ...
     async def recover(self, open_jobs: Sequence[OpenJob]) -> None: ...
     async def active_jobs(self, repo: str) -> int: ...
-    def ingress(self) -> Ingress: ...
+    def ingress(self) -> Ingress: ...  # webhook event name -> handler
 
 
 @dataclass(frozen=True)
@@ -491,7 +491,7 @@ permissions:
   issues: read
 jobs:
   run:
-    uses: graitools/rebot/.github/workflows/worker.yml@v1
+    uses: grAItools/rebot/.github/workflows/worker.yml@v1
     with:
       job: ${{ inputs.job }}
     secrets:
@@ -530,12 +530,20 @@ the policy table in 4.8:
 
 Both jobs:
 
-- Install a pinned release of `rebot` with `pip install --require-hashes` from
-    a lock file that also pins `githubkit` and its `githubkit-schemas-*`
-    packages. The agent job installs a pinned agent CLI.
-- Run the worker and upload `result.json` as an artifact with
+- Check out `rebot` at the commit of the reusable workflow itself
+    (`job.workflow_sha`), so the worker always matches the workflow, and install
+    its dependencies with `pip install --require-hashes` from a lock file
+    exported from `uv.lock` (`deploy/worker-requirements.txt`). The worker runs
+    from that checkout; nothing is built. The agent job installs the agent CLI
+    with `npm ci` from a lock file (`deploy/agent/`).
+- Tell the worker which kind of command the job was prepared for
+    (`--kind tool | agent`). The job condition and the worker both derive the
+    kind from the command name; the worker refuses a job of the other kind, so
+    a disagreement between the two cannot run repository code next to the key.
+- Run the worker and upload `result.json` as the artifact `rebot-result` with
     `retention-days: 1`.
-- Set `timeout-minutes` (per-command, from config, with a ceiling).
+- Set a fixed `timeout-minutes` ceiling. The per-command timeout from the
+    repository config is enforced by the worker, which reads the config anyway.
 - Declare a job-level concurrency group with `cancel-in-progress: true`:
     `rebot-<issue>-<command>` for `lint`, `docs`, `risk` and `review`, so
     repeating a command replaces the older run; `rebot-<job id>` for `ask`, so
@@ -917,31 +925,64 @@ Changed:
 - **Marker.** The marker has a `url` field holding the link to the run, so the
     status line can show it after a restart without asking the executor. A
     marker without the field still parses.
+
 - **Job id.** A random UUID in hex, not a ULID. Nothing sorts jobs by id, so
     the extra dependency bought nothing.
+
 - **Signature check.** Done with the standard library in `rebot.github`, so
     the check does not depend on the client library.
+
 - **Settings.** Section 9.2 names `REBOT_LOCAL_LAUNCHER` and
     `REBOT_LOCAL_UNSAFE`; the full list of variables the frontend reads is in
     `docs/running.md`. With `REBOT_EXECUTOR_HEAVY` unset, heavy commands are
     acknowledged and then failed with an explanation.
+
 - **Model keys for the local executor** come from a JSON file
     (`REBOT_MODEL_KEYS_FILE`), not from environment variables, so they are not
     in the frontend's environment.
+
 - **Run id on a finished job.** If the executor's handle arrives after the job
     is already terminal, the comment is left as it is and the run id is not
     recorded: rewriting the body would need the result again. Only inline jobs
     and very fast local jobs can hit this, and neither needs the id afterwards.
 
+- **Executor port.** `cancel` takes the open job, not only its handle: an
+    Actions run cannot be cancelled without knowing its repository. `ingress()`
+    returns a mapping from webhook event name to handler; HTTP routes, which
+    only the reserved remote executor needs, are not part of it yet.
+
+- **Dispatch target.** The stub is dispatched on the default branch by name
+    (the API takes a branch or tag, not a commit), looked up at submit time.
+
+- **Artifact download.** The client mints a token limited to `actions: read`
+    on the one repository, requests the archive without following the redirect,
+    and fetches the redirect target with no credentials. The archive and the
+    result inside it are size-capped, and only `result.json` is read.
+
 Not built yet:
 
-- **Actions executor, reusable workflow, stub.** Only run correlation exists.
-- **Recovery on startup and the `workflow_run` ingress.** Executors implement
-    `recover`, but nothing scans for open jobs yet.
+- **Recovery loop.** `ActionsExecutor.recover` and `LocalExecutor.recover`
+    exist, but nothing scans for open jobs at startup or periodically, and
+    failed webhook deliveries are not redelivered. A missed `workflow_run`
+    delivery therefore leaves a job open.
 - **`cancel`.** The command is registered and answers that it is not
-    implemented. `LocalExecutor.cancel` works and is not wired to it.
+    implemented. Both executors can cancel; the command is not wired to them.
 - **opencode runner.** An agent job in a repository configured for opencode
     reports that the agent is not supported yet (blocked on spike S5).
+
+Limits of the Actions executor as built:
+
+- **Not yet run on GitHub.** The executor, the reusable workflow and the stub
+    are tested against mocks only. A live run needs this repository to be
+    public (Q3) and a `v1` ref. In particular the `job.workflow_sha` and
+    `job.workflow_repository` properties the workflow uses to fetch its own
+    code are taken from the documentation and are unverified.
+- **Never-started jobs are failed, not re-submitted**, for the same reason as
+    in the local executor: the frontend cannot rebuild the envelope yet.
+- **One page of runs.** Recovery and the concurrency cap look at the 100 most
+    recent dispatched runs of the stub from the last three days.
+- **Network.** GitHub-hosted runners cannot restrict the agent job to the
+    model endpoint; the sandbox profile is what keeps the agent off the network.
 
 Limits of the local executor as built:
 
