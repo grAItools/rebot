@@ -63,9 +63,9 @@ def test_other_workspace_failures_are_reported(origin, job, tmp_path):
     with pytest.raises(WorkspaceError, match="git fetch failed"):
         prepare(origin.job(job, config_sha="d" * 40), origin.url, None, tmp_path / "b")
     # The pull request's base predates the configuration file.
-    empty = git(
-        origin.path, "commit-tree", "-m", "empty", git(origin.path, "mktree").strip()
-    ).strip()
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    tree = git(origin.path, "mktree").strip()
+    empty = git(origin.path, *identity, "commit-tree", "-m", "empty", tree).strip()
     with pytest.raises(WorkspaceError, match="is missing"):
         prepare(origin.job(job, config_sha=empty), origin.url, None, tmp_path / "c")
 
