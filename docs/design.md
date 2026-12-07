@@ -923,8 +923,16 @@ another repository resolved `job.workflow_repository` and `job.workflow_sha`
 to this repository at the tagged commit. The `requested` delivery was ignored
 as expected.
 
-Not covered yet: the agent job, a pull request from a fork, a failing or
-cancelled run, and recovery against real data.
+First agent run (2026-12-07), same setup: a `review` comment ran the agent
+job (the tool job was skipped) with Claude Code through OpenRouter, the key
+coming from the repository secret, and ended as **done** with the review 41
+seconds after the comment. This confirms the Claude Code and OpenRouter
+environment mapping of section 4.10 and the lock-file install of the agent
+CLI. The review cited line numbers that do not match the files, which is a
+prompt-quality matter and not a pipeline one.
+
+Not covered yet: a pull request from a fork, a failing or cancelled run,
+recovery against real data, and the sandbox acceptance test of section 4.10.
 
 Open questions:
 
@@ -1002,9 +1010,9 @@ Not built yet:
 
 Limits of the Actions executor as built:
 
-- **Partly exercised on GitHub.** A tool command has run end to end
-    (section 13). The agent job, fork pull requests, failing and cancelled
-    runs, and recovery have only run against mocks.
+- **Partly exercised on GitHub.** A tool command and an agent command have
+    each run end to end (section 13). Fork pull requests, failing and
+    cancelled runs, and recovery have only run against mocks.
 - **Never-started jobs are failed, not re-submitted**, for the same reason as
     in the local executor: the frontend cannot rebuild the envelope yet. This
     also covers a job whose frontend died between acknowledgement and submit.

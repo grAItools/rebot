@@ -95,8 +95,8 @@ A repository without the stub gets these steps as the reply to its first
 heavy command. The stub's `permissions` block is the most a job can do in the
 repository; the frontend never sees the model key.
 
-A tool command has run end to end this way; agent commands have not yet. See
-section 14 of the [design](design.md).
+A tool command and an agent command have each run end to end this way. See
+section 14 of the [design](design.md) for what is still untested.
 
 ## Heavy commands on your machine
 
