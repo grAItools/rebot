@@ -169,6 +169,15 @@ def test_a_run_is_accepted_only_if_the_marker_names_exactly_that_run(listed, pay
         assert listed.comments[comment_id].body == text
 
 
+def test_a_started_run_is_not_reported_as_failed_when_recording_it_fails(listed, job, caplog):
+    sink = StatusCommentSink(listed)  # the job's comment does not exist: reporting fails
+    executor = WorkflowExecutor(listed, sink, BOT_LOGIN)
+    run = job.model_copy(update={"command": "run", "args": {"name": "x", "file": "x.yml"}})
+    handle = asyncio.run(executor.submit(run))
+    assert handle.external_id == str(RUN_ID)
+    assert "recording run 77" in caplog.text
+
+
 def test_a_refused_dispatch_names_the_file_and_the_input(listed, payload):
     listed.dispatch_error = WorkflowUnavailableError("GitHub answered 422")
     started(listed, payload)

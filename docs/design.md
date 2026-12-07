@@ -146,7 +146,7 @@ Each command is a declarative record plus a handler:
 @dataclass(frozen=True)
 class CommandSpec:
     name: str
-    tier: Tier  # INLINE or HEAVY; routing key for the executor
+    tier: Tier  # INLINE, HEAVY or WORKFLOW; routing key for the executor
     kind: Kind | None  # TOOL or AGENT for heavy commands
     min_role: Role  # see 4.3; WRITE by default for heavy commands
     pr_only: bool
@@ -178,7 +178,10 @@ the App cannot resolve a custom role to its base role. A 404 means `none`.
     association is misleading for private organisation members.
 - `run` defaults to `write`. Each listed workflow may set its own minimum
     role, with the same `triage` floor; that role, not the command's, is the
-    one checked.
+    one checked. It governs starting the workflow through the bot only: anyone
+    with `write` can dispatch the workflow by hand, so a role above `write` is
+    advisory, and a role of `triage` lets people start a workflow they could
+    not dispatch themselves.
 - Limit of Actions mode: anyone with `write` can dispatch the stub by hand, so
     a minimum role above `write` is advisory there. The frontend ignores such
     runs (5.4), but the run itself still happens.
@@ -301,6 +304,12 @@ emits the lowest version that carries what the command needs. Version 2 is
 emitted only for agent commands on a pull request. A worker release that
 understands a new version must reach the target repositories (the tag their
 stub pins, 5.1) before the frontend that emits it is deployed.
+
+The same order applies to the configuration file. The worker parses
+`.github/rebot.yml` too and rejects keys it does not know, so a repository
+whose stub pins an older worker must not use a newer key (`instructions`,
+`instructions_file`, `workflows`, `commands.run`): every worker command would
+fail there with a configuration error, although the frontend accepts the file.
 
 ### 4.7 Executor port
 
@@ -671,7 +680,9 @@ the job envelope and `worker.yml` take no part in it.
     that names the file and the input.
 
 What such a workflow does is the repository's responsibility, not rebot's
-(section 8).
+(section 8). The worker takes no part in `run`, but it reads the same
+configuration file, so the `workflows:` key needs a worker that knows it
+(4.6).
 
 ## 6. Job lifecycle
 
@@ -852,7 +863,8 @@ A missing config file means only `help` works; the reply explains the setup.
     repository's secrets, `REBOT_LLM_API_KEY` included if the workflow asks
     for it. rebot guarantees only *which* workflow starts (listed in the
     default-branch configuration, defined on the default branch), *who* may
-    start it (the role check) and that no comment text reaches it. If the
+    start it through the bot (the role check; 4.3 gives its limits) and that
+    no comment text reaches it. If the
     workflow checks out `head_sha` and runs it, a pull request's code runs
     next to those secrets; for a fork's pull request `run` is then a
     role-gated "ok to test", and the person who types it vouches for the

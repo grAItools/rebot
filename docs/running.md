@@ -144,7 +144,12 @@ workflows:
     (`write`, or `commands.run.min_role`). It cannot be lower than `triage`.
 - `commands: { run: { enabled: false } }` turns `run` off.
 
-The workflow must accept a manual dispatch with one input called `rebot`:
+`workflows:` needs a worker that knows the key. If your stub pins a rebot
+release older than this feature, update the pin first; otherwise `lint`,
+`review` and the other worker commands fail with a configuration error.
+
+The workflow must accept a manual dispatch with one input called `rebot`. A
+sketch (adapt the steps; this exact file has not been run):
 
 ```yaml
 on:
@@ -172,7 +177,10 @@ What rebot guarantees, and what it does not:
 - The workflow that starts is one the default branch's configuration lists,
     and its definition is the default branch's. A pull request cannot change
     either.
-- Only people with the required role can start it.
+- Only people with the required role can start it through the bot. Anyone
+    with write access can still start it from the Actions tab, so a role above
+    `write` does not protect it; a role of `triage` lets people start it who
+    could not do so themselves.
 - The bot reports the run's conclusion in fixed words. It reads no output from
     the run. If the workflow should say more, let it post its own comment.
 - **What the workflow does is yours to secure.** It runs with your
@@ -180,7 +188,7 @@ What rebot guarantees, and what it does not:
     `head_sha` and runs that code, the pull request's code runs next to those
     secrets. For a pull request from a fork, typing `run` is therefore an "ok
     to test": look at the commit first. Give such workflows no secrets and
-    minimal `permissions:`, or a higher `min_role`.
+    minimal `permissions:`.
 - The limit on concurrent jobs does not count these runs. Use `concurrency:`
     in the workflow if repeated runs should replace each other.
 - If the bot loses track of a run (it restarted at the wrong moment), it says

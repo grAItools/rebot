@@ -126,7 +126,12 @@ class WorkflowExecutor:
             raise ExecutorError(unavailable_message(file)) from error
         handle = JobHandle(executor=self.name, external_id=str(run_id), url=url)
         ref = job_ref(job)
-        await self._sink.report(ref, JobOutcome(JobState.QUEUED, handle=handle))
+        try:
+            await self._sink.report(ref, JobOutcome(JobState.QUEUED, handle=handle))
+        except Exception:
+            # The run exists. The caller records the handle again; failing here
+            # would report a started workflow as one that could not be started.
+            logger.exception("recording run %s for job %s failed", run_id, job.id)
         self._tracked[str(run_id)] = ref
         while len(self._tracked) > self._max_tracked:
             self._tracked.popitem(last=False)
