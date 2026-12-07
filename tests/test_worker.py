@@ -280,6 +280,22 @@ def test_a_diff_that_is_not_utf8_does_not_stop_the_agent(origin, job, tmp_path, 
     assert "legacy.txt" in (tmp_path / "work" / "inputs" / "pr.diff").read_text()
 
 
+def test_an_agent_that_runs_too_long_is_stopped(origin, job, tmp_path, monkeypatch):
+    real = subprocess.run
+
+    def slow_agent(argv, **kwargs):
+        if kwargs.get("input") is None:
+            return real(argv, **kwargs)
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", slow_agent)
+    result = run(origin, job, tmp_path)
+    assert (result.status, result.summary_md) == (
+        "error",
+        "The agent timed out after 15 minutes.",
+    )
+
+
 def test_the_risk_prompt_is_used_for_risk(origin, job, tmp_path, claude):
     run(origin, job, tmp_path, command="risk", args={})
     assert "how risky" in claude.call["stdin"]

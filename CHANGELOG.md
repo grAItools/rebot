@@ -66,6 +66,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Agent commands honour `timeout_minutes`; before, only the workflow's own
+    limit stopped an agent.
+
+- The local executor tells the worker which kind of command it prepared the
+    environment for, as the Actions workflow already did.
+
 - A diff or a configuration file that is not UTF-8 no longer stops the
     worker: the diff is kept with the bytes replaced, and the configuration
     is reported as invalid.

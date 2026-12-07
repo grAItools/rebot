@@ -115,7 +115,7 @@ def test_a_launcher_runs_the_worker_and_is_told_the_job_directory(
     wrapper.write_text(
         "import pathlib, sys\n"
         "from rebot.worker.cli import main\n"
-        "pathlib.Path(sys.argv[1], 'launched').touch()\n"
+        "pathlib.Path(sys.argv[1], 'launched').write_text(' '.join(sys.argv[2:]))\n"
         "sys.exit(main(sys.argv[2:]))\n",
         encoding="utf-8",
     )
@@ -126,7 +126,8 @@ def test_a_launcher_runs_the_worker_and_is_told_the_job_directory(
         await local.wait()
 
     asyncio.run(scenario())
-    assert (tmp_path / "jobs" / job.id / "launched").exists()
+    # The worker is told which kind of command its environment was built for.
+    assert (tmp_path / "jobs" / job.id / "launched").read_text().endswith("--kind tool")
     assert parse_marker(github.last).state is JobState.DONE
 
 

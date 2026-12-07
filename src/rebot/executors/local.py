@@ -130,6 +130,11 @@ class LocalExecutor:
             str(job_dir / "work"),
             "--repo-url",
             self._repo_url_template.replace("{repo}", job.repo),
+            # The environment above was built for this kind; the worker
+            # refuses a job of another kind, so a tool command can never run
+            # where the model key is.
+            "--kind",
+            kind.value,
             env=env,
             cwd=job_dir,
         )

@@ -118,19 +118,25 @@ def _instructions(job: Job, config: RepoConfig, workspace: Workspace) -> str | N
         ) from error
 
 
-def _claude_code(prompt: str, env: dict[str, str], max_turns: int, cwd: Path) -> tuple[bool, str]:
+def _claude_code(
+    prompt: str, env: dict[str, str], max_turns: int, timeout_minutes: int, cwd: Path
+) -> tuple[bool, str]:
     settings_file = cwd / "claude-settings.json"
     settings_file.write_text(json.dumps(CLAUDE_CODE_SETTINGS), encoding="utf-8")
-    completed = subprocess.run(  # noqa: S603 - argv built by the sandbox module
-        claude_code_argv(settings_file, max_turns),
-        input=prompt,
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
+    try:
+        completed = subprocess.run(  # noqa: S603 - argv built by the sandbox module
+            claude_code_argv(settings_file, max_turns),
+            input=prompt,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=timeout_minutes * 60,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"The agent timed out after {timeout_minutes} minutes."
     try:
         answer = json.loads(completed.stdout)["result"]
     except (ValueError, KeyError, TypeError):
@@ -163,6 +169,10 @@ def run_agent(job: Job, config: RepoConfig, workspace: Workspace, model_key: str
     provider = provider_env(config.agent, config.provider, config.model, config.base_url, model_key)
     env = {**base_env(), **provider.env, "ANTHROPIC_MODEL": config.model}
     succeeded, text = _claude_code(
-        build_prompt(job, inputs, instructions), env, config.limits.agent_max_turns, workspace.root
+        build_prompt(job, inputs, instructions),
+        env,
+        config.limits.agent_max_turns,
+        config.command(job.command).timeout_minutes,
+        workspace.root,
     )
     return Result(job_id=job.id, status="success" if succeeded else "error", summary_md=text)
