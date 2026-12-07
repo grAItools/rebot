@@ -170,9 +170,19 @@ class ActionsExecutor:
         return JobHandle(executor=self.name, external_id=str(run_id), url=url)
 
     async def cancel(self, job: OpenJob) -> None:
-        """Ask GitHub to cancel the job's run, if it has one."""
-        if job.handle.external_id:
-            await self._client.cancel_run(job.ref.repo, int(job.handle.external_id))
+        """Ask GitHub to cancel the job's run, if it has one.
+
+        The run is looked up by job id when its id was never recorded, so a
+        job cancelled right after its dispatch does not keep running.
+        """
+        run_id = job.handle.external_id
+        if run_id is None:
+            since = job.updated_at - _RUN_WINDOW
+            runs = await self._client.list_workflow_runs(job.ref.repo, STUB_WORKFLOW_FILE, since)
+            run = self._own_runs(job.ref.repo, runs).get(job.ref.job_id)
+            run_id = str(run["id"]) if run is not None else None
+        if run_id is not None:
+            await self._client.cancel_run(job.ref.repo, int(run_id))
 
     async def recover(self, open_jobs: Sequence[OpenJob]) -> None:
         """Join open jobs with the stub's recent runs and settle each one.

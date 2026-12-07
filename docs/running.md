@@ -69,6 +69,15 @@ without at least the triage role gets a 👎 reaction and no reply.
 | `REBOT_LOCAL_UNSAFE`     | no       | `1` allows commands that run repository code without a launcher    |
 | `REBOT_MODEL_KEYS_FILE`  | no       | JSON file mapping `owner/repo` to that repository's model API key  |
 
+## Recovery
+
+When the frontend starts, and every `REBOT_RECOVERY_MINUTES` after that, it
+looks through every repository the App is installed on for jobs that were
+left unfinished, and asks GitHub to send again the webhook deliveries of the
+last three days that never got a success response. After a long stop this can
+produce late replies to old mentions. Set `REBOT_RECOVERY_MINUTES=0` to turn
+recovery off.
+
 ## Heavy commands on GitHub Actions
 
 With `REBOT_EXECUTOR_HEAVY=actions` each heavy command runs as a workflow run

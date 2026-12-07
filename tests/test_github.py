@@ -272,11 +272,18 @@ def test_a_run_is_cancelled_and_a_finished_one_is_left_alone(api, client):
 
 
 def test_every_installed_repository_is_listed(api, client):
-    api.on("GET", "/app/installations", ok([{"id": 5}, {"id": 6}]))
+    installations = [
+        {"id": 4, "suspended_at": "2026-01-01T00:00:00Z"},
+        {"id": 5},
+        {"id": 7},
+        {"id": 6},
+    ]
+    api.on("GET", "/app/installations", ok(installations))
     api.on(
         "GET",
         "/installation/repositories",
         ok({"repositories": [{"full_name": "octo/repo"}]}),
+        ok({"message": "broken installation"}, 403),
         ok({"repositories": [{"full_name": "Octo/Other"}]}),
     )
     assert asyncio.run(client.list_repositories()) == ["octo/repo", "Octo/Other"]

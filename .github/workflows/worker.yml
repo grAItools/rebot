@@ -106,7 +106,9 @@ jobs:
           node-version: "22"
       - name: Install the agent
         run: |
-          npm ci --prefix rebot/deploy/agent
+          # No package's install script runs except the agent's own, run by hand.
+          npm ci --ignore-scripts --prefix rebot/deploy/agent
+          node rebot/deploy/agent/node_modules/@anthropic-ai/claude-code/install.cjs
           echo "$GITHUB_WORKSPACE/rebot/deploy/agent/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Run the job
         env:

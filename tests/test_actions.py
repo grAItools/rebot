@@ -337,6 +337,12 @@ def test_cancel_asks_github_to_cancel_the_recorded_run(actions, github, queued):
     assert github.cancelled_runs == [77]
 
 
+def test_cancel_finds_a_run_whose_id_was_never_recorded(actions, github, queued):
+    github.runs = [run_of(queued) | {"id": 81, "status": "queued"}]
+    asyncio.run(actions.cancel(open_job(github, queued)))
+    assert github.cancelled_runs == [81]
+
+
 def test_a_failure_recovering_one_job_does_not_stop_the_others(actions, github, queued, job):
     github.artifacts[77] = result_archive()
     github.runs = [run_of(queued, conclusion="success")]

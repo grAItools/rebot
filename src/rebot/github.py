@@ -8,6 +8,7 @@ implements it as a GitHub App.
 import base64
 import hashlib
 import hmac
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,10 +17,12 @@ from typing import Any, Protocol
 
 import httpx2
 from githubkit import AppAuthStrategy, GitHub
-from githubkit.exception import RequestFailed
+from githubkit.exception import GitHubException, RequestFailed
 
 from rebot.config import CONFIG_PATH
 from rebot.roles import Role, role_from_api
+
+logger = logging.getLogger(__name__)
 
 # Pinned so that the dispatch call's response shape (it returns the run id)
 # does not depend on the client library's default. See assumption A4.
@@ -462,8 +465,16 @@ class AppClient:
         found: list[str] = []
         for installation in await self._pages(self._app, "/app/installations"):
             installation_id: int = installation["id"]
+            if installation.get("suspended_at"):
+                continue
             github = self._installation_client(installation_id)
-            for repo in await self._pages(github, "/installation/repositories", "repositories"):
+            try:
+                repos = await self._pages(github, "/installation/repositories", "repositories")
+            except GitHubException:
+                # One unusable installation must not hide the others.
+                logger.exception("could not list repositories of installation %s", installation_id)
+                continue
+            for repo in repos:
                 name: str = repo["full_name"]
                 self._installations[name.lower()] = installation_id
                 found.append(name)
