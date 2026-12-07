@@ -6,6 +6,7 @@ nav = [
   { "Overview" = "index.md" },
   { "Quickstart" = "quickstart.md" },
   { "Registering the GitHub App" = "app-registration.md" },
+  { "Running the frontend" = "running.md" },
   { "API reference" = "api.md" },
   { "Architecture" = "architecture.md" },
   { "Design" = "design.md" },

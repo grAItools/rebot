@@ -34,8 +34,8 @@ a deployment setting, so moving that work needs no code change.
 | Run correlation and validation for the Actions executor     | Implemented     |
 | Webhook endpoint, pipeline, outcome sink                    | Implemented     |
 | Inline and local executors                                  | Implemented     |
+| GitHub App client, settings from the environment            | Implemented     |
 | Worker: checkout, tool commands, Claude Code runner         | Implemented     |
-| GitHub client on the client library                         | Not implemented |
 | Actions executor, reusable workflow and repository stub     | Not implemented |
 | Startup recovery, `cancel`, opencode runner                 | Not implemented |
 

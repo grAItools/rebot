@@ -915,6 +915,13 @@ Changed:
     the extra dependency bought nothing.
 - **Signature check.** Done with the standard library in `rebot.github`, so
     the check does not depend on the client library.
+- **Settings.** Section 9.2 names `REBOT_LOCAL_LAUNCHER` and
+    `REBOT_LOCAL_UNSAFE`; the full list of variables the frontend reads is in
+    `docs/running.md`. With `REBOT_EXECUTOR_HEAVY` unset, heavy commands are
+    acknowledged and then failed with an explanation.
+- **Model keys for the local executor** come from a JSON file
+    (`REBOT_MODEL_KEYS_FILE`), not from environment variables, so they are not
+    in the frontend's environment.
 - **Run id on a finished job.** If the executor's handle arrives after the job
     is already terminal, the comment is left as it is and the run id is not
     recorded: rewriting the body would need the result again. Only inline jobs
@@ -922,9 +929,6 @@ Changed:
 
 Not built yet:
 
-- **GitHub client.** `rebot.github` declares the port (`GitHubClient`); the
-    implementation on the client library waits for the registered App. The
-    frontend is tested against an in-memory fake.
 - **Actions executor, reusable workflow, stub.** Only run correlation exists.
 - **Recovery on startup and the `workflow_run` ingress.** Executors implement
     `recover`, but nothing scans for open jobs yet.
@@ -932,10 +936,6 @@ Not built yet:
     implemented. `LocalExecutor.cancel` works and is not wired to it.
 - **opencode runner.** An agent job in a repository configured for opencode
     reports that the agent is not supported yet (blocked on spike S5).
-- **Deployment wiring.** `LocalExecutor` takes the launcher and the unsafe
-    switch as constructor arguments. Reading `REBOT_LOCAL_LAUNCHER`,
-    `REBOT_LOCAL_UNSAFE` and `REBOT_EXECUTOR_HEAVY` from the environment comes
-    with the application's settings.
 
 Limits of the local executor as built:
 

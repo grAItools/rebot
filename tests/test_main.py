@@ -1,0 +1,72 @@
+import asyncio
+import json
+
+import pytest
+
+from rebot.executors.base import ExecutorError
+from rebot.executors.local import LocalExecutor
+from rebot.executors.unavailable import UNAVAILABLE_MESSAGE, UnavailableExecutor
+from rebot.frontend.main import SettingsError, build_app, heavy_executor
+from rebot.frontend.sink import StatusCommentSink
+from rebot.models import JobHandle
+
+BASE = {"REBOT_BOT_NAME": "rebot", "REBOT_WEBHOOK_SECRET": "s"}
+
+
+def routes(app):
+    return {route.path for route in app.routes}
+
+
+def test_the_application_is_built_from_the_environment(github, monkeypatch):
+    assert "/webhook" in routes(build_app(BASE, github))
+    for name, value in BASE.items():
+        monkeypatch.setenv(name, value)
+    assert "/webhook" in routes(build_app(client=github))
+
+
+def test_the_app_credentials_come_from_the_environment_or_a_file(tmp_path):
+    with pytest.raises(SettingsError, match="REBOT_APP_ID"):
+        build_app(BASE)
+    with pytest.raises(SettingsError, match="REBOT_PRIVATE_KEY_FILE"):
+        build_app(BASE | {"REBOT_APP_ID": "1"})
+    key_file = tmp_path / "key.pem"
+    key_file.write_text("not checked until first use", encoding="utf-8")
+    assert build_app(BASE | {"REBOT_APP_ID": "1", "REBOT_PRIVATE_KEY_FILE": str(key_file)})
+    assert build_app(BASE | {"REBOT_APP_ID": "1", "REBOT_PRIVATE_KEY": "inline"})
+
+
+@pytest.mark.parametrize("missing", sorted(BASE))
+def test_missing_settings_are_named(github, missing):
+    env = {name: value for name, value in BASE.items() if name != missing}
+    with pytest.raises(SettingsError, match=missing):
+        build_app(env, github)
+
+
+def test_heavy_commands_are_refused_when_no_executor_is_configured(github, job):
+    executor = heavy_executor({}, github, StatusCommentSink(github))
+    assert isinstance(executor, UnavailableExecutor)
+    with pytest.raises(ExecutorError, match=UNAVAILABLE_MESSAGE):
+        asyncio.run(executor.submit(job))
+    asyncio.run(executor.cancel(JobHandle("none")))
+    asyncio.run(executor.recover([]))
+    assert asyncio.run(executor.active_jobs(job.repo)) == 0
+
+
+def test_the_local_executor_is_configured_from_the_environment(github, tmp_path):
+    sink = StatusCommentSink(github)
+    keys = tmp_path / "keys.json"
+    keys.write_text(json.dumps({"octo/repo": "k"}), encoding="utf-8")
+    env = {
+        "REBOT_EXECUTOR_HEAVY": "local",
+        "REBOT_JOBS_DIR": str(tmp_path / "jobs"),
+        "REBOT_MODEL_KEYS_FILE": str(keys),
+        "REBOT_LOCAL_LAUNCHER": "docker run --rm 'my image'",
+    }
+    assert isinstance(heavy_executor(env, github, sink), LocalExecutor)
+    assert isinstance(
+        heavy_executor({**env, "REBOT_MODEL_KEYS_FILE": ""}, github, sink), LocalExecutor
+    )
+    with pytest.raises(SettingsError, match="REBOT_JOBS_DIR"):
+        heavy_executor({"REBOT_EXECUTOR_HEAVY": "local"}, github, sink)
+    with pytest.raises(SettingsError, match="not supported"):
+        heavy_executor({"REBOT_EXECUTOR_HEAVY": "actions"}, github, sink)

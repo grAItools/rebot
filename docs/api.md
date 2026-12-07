@@ -12,7 +12,7 @@ module's docstrings are the detailed reference.
 | `rebot.roles`         | `Role`, `role_from_api`, `REPLY_FLOOR`, `HEAVY_COMMAND_FLOOR`                                                             |
 | `rebot.policy`        | `ExecutionPolicy`, `policy_for`, `TokenScope`, `Network`                                                                  |
 | `rebot.executors`     | `Executor`, the port every executor implements; `ExecutorError`                                                           |
-| `rebot.github`        | `GitHubClient`, the port to GitHub's API; `verify_signature`                                                              |
+| `rebot.github`        | `GitHubClient`, the port to GitHub's API; `AppClient`; `verify_signature`                                                 |
 | `rebot.frontend.sink` | `OutcomeSink`, the port executors report to                                                                               |
 | `rebot.secrets`       | `SecretSource`, `MappingSecretSource`                                                                                     |
 
@@ -37,10 +37,11 @@ module's docstrings are the detailed reference.
 
 ## Entry points
 
-| Entry point                              | Purpose                                                  |
-| ---------------------------------------- | -------------------------------------------------------- |
-| `rebot.frontend.app:create_app`          | ASGI application factory: `/healthz` and `POST /webhook` |
-| `rebot-worker`, `python -m rebot.worker` | Worker command line: runs one job and writes its result  |
+| Entry point                              | Purpose                                                    |
+| ---------------------------------------- | ---------------------------------------------------------- |
+| `rebot.frontend.main:build_app`          | The deployed application, built from environment variables |
+| `rebot.frontend.app:create_app`          | ASGI application factory: `/healthz` and `POST /webhook`   |
+| `rebot-worker`, `python -m rebot.worker` | Worker command line: runs one job and writes its result    |
 
 ## Frontend and executors
 

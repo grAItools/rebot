@@ -22,3 +22,5 @@ follows [Semantic Versioning](https://semver.org/).
 - Worker: checkout of the recorded commits, tool commands, and agent commands
     through Claude Code in the sandbox profile.
 - GitHub App manifest and registration guide (`docs/app-registration.md`).
+- GitHub App client, application settings from the environment, and a guide
+    to running the frontend (`docs/running.md`).

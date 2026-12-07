@@ -15,9 +15,10 @@ Claude Code or opencode as the coding agent.
 
 **Status: pre-alpha.** A comment is handled end to end in tests: webhook,
 authorisation, acknowledgement, a worker run by the local executor, and the
-result on the status comment. The client for GitHub's API and the GitHub
-Actions executor are not implemented yet, so the bot cannot be deployed.
-[Registering the App](docs/app-registration.md) can already be done.
+result on the status comment. The frontend can be
+[run against a registered App](docs/running.md), where quick commands work;
+the GitHub Actions executor is not implemented yet, and the frontend has not
+been exercised against GitHub outside tests.
 
 ## Installation
 

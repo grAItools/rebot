@@ -20,8 +20,12 @@ classifiers = [
 ]
 dependencies = [
   "fastapi>=0.115",
+  "githubkit[auth-app]>=0.17.1",
+  "hishel[async,httpx2]>=1.4.0",
+  "httpx2>=2.18.0",
   "pydantic>=2.9",
   "pyyaml>=6.0.2",
+  "uvicorn>=0.30",
 ]
 
 [project.urls]
