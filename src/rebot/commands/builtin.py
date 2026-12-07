@@ -140,7 +140,7 @@ REGISTRY = Registry(
         ),
         CommandSpec(
             name="ask",
-            summary="Send a free-form prompt to the coding agent: `ask <prompt>`.",
+            summary="Send a free-form prompt to the coding agent: `ask PROMPT`.",
             tier=Tier.HEAVY,
             kind=Kind.AGENT,
             min_role=Role.WRITE,

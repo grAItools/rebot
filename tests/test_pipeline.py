@@ -139,6 +139,8 @@ def test_a_quick_command_is_acknowledged_and_answered(pipeline, github, payload)
         100,
     )
     assert "- `review`:" in done
+    # Sanitising escapes angle brackets, so the help text must not rely on them.
+    assert "&lt;" not in done
     assert done.startswith("**rebot** · list commands")
 
 
