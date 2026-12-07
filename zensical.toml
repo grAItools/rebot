@@ -5,6 +5,7 @@ repo_url = "https://github.com/grAItools/rebot"
 nav = [
   { "Overview" = "index.md" },
   { "Quickstart" = "quickstart.md" },
+  { "Registering the GitHub App" = "app-registration.md" },
   { "API reference" = "api.md" },
   { "Architecture" = "architecture.md" },
   { "Design" = "design.md" },

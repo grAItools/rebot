@@ -14,3 +14,11 @@ follows [Semantic Versioning](https://semver.org/).
     profiles, result redaction and sanitising, status-comment state machine,
     and run correlation for the GitHub Actions executor.
 - Development tooling following the grAItools project blueprints.
+- Webhook endpoint with signature verification, the comment pipeline
+    (authorisation, acknowledgement, idempotency, concurrency limit) and the
+    status-comment outcome sink.
+- Inline executor (`help`, `status`) and local executor (worker as a
+    subprocess or through a container launcher).
+- Worker: checkout of the recorded commits, tool commands, and agent commands
+    through Claude Code in the sandbox profile.
+- GitHub App manifest and registration guide (`docs/app-registration.md`).

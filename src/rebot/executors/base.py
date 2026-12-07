@@ -10,18 +10,24 @@ from typing import Protocol
 from rebot.models import Job, JobHandle, OpenJob
 
 
+class ExecutorError(Exception):
+    """A job could not be started. The message is shown to the user."""
+
+
 class Executor(Protocol):
     """Runs jobs somewhere and reports their outcomes to an ``OutcomeSink``."""
 
-    name: str
-    """Stable identifier stored in status comments, for example ``actions``."""
+    @property
+    def name(self) -> str:
+        """Stable identifier stored in status comments, for example ``actions``."""
+        ...
 
     async def submit(self, job: Job) -> JobHandle:
         """Start ``job`` and return a handle to it.
 
         Raises:
-            Exception: If the job could not be started; the caller records the
-                failure on the status comment.
+            ExecutorError: If the job could not be started; the caller records
+                the failure on the status comment.
         """
         ...
 

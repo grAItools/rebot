@@ -13,10 +13,11 @@ It acknowledges every request within seconds, then runs the work on GitHub
 Actions with the repository's own inference provider and API key, using
 Claude Code or opencode as the coding agent.
 
-**Status: pre-alpha.** The package scaffold and the logic that needs neither
-GitHub nor an agent are implemented and tested. The webhook pipeline, the
-executors and the agent runners are not implemented yet, so the bot cannot be
-deployed.
+**Status: pre-alpha.** A comment is handled end to end in tests: webhook,
+authorisation, acknowledgement, a worker run by the local executor, and the
+result on the status comment. The client for GitHub's API and the GitHub
+Actions executor are not implemented yet, so the bot cannot be deployed.
+[Registering the App](docs/app-registration.md) can already be done.
 
 ## Installation
 

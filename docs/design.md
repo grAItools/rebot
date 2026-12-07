@@ -1,6 +1,8 @@
 # rebot design
 
-Status: revision 4, approved after independent reviews 1–4 (`docs/design-review.md`) · 2026-12-06
+Status: revision 5 · 2026-12-07. Revision 4 was approved after independent reviews 1–4
+(`docs/design-review.md`). Revision 5 adds what the first implementation changed
+(section 14) and has not been reviewed again.
 
 rebot is a GitHub App that lets developers trigger development and review tasks
 (lint, docs build, PR risk evaluation, shallow and thorough reviews, free-form
@@ -185,7 +187,8 @@ reaction and nothing else, so strangers cannot make the bot post.
 
 Before returning 200 to GitHub (typically 1–3 s, well inside the 10 s limit):
 
-1. **Verify** the webhook HMAC signature (`githubkit.webhooks.verify`).
+1. **Verify** the webhook HMAC signature (HMAC-SHA256 over the raw body,
+    compared in constant time).
 1. **Filter cheaply.** Not an `issue_comment`/`created` with a mention: hand
     the event to the executors' ingress (4.7) or drop it. No API calls yet.
 1. **Parse** the comment body with the grammar above. A parse failure
@@ -229,7 +232,7 @@ comment and posts one **status comment**:
 The status comment is the job's record. It carries a hidden HTML marker:
 
 ```
-<!-- rebot:v1 job=<ulid> trigger=<comment id> state=queued exec=actions run=<id|-> attempt=1 -->
+<!-- rebot:v1 job=<id> trigger=<comment id> state=queued exec=actions run=<id|-> attempt=1 url=<link|-> -->
 ```
 
 Acknowledgement is idempotent on the trigger comment id: before posting, the
@@ -255,7 +258,7 @@ no secrets.
 ```python
 class Job(BaseModel):
     schema_version: Literal[1]
-    id: str  # ULID
+    id: str  # random, 32 hex digits
     command: str
     args: dict[str, Any]
     repo: str  # owner/name
@@ -895,3 +898,55 @@ Open questions:
     workflow must be public (or shared) before other repositories can call it.
 - Q2. Northflank Sandbox's free CPU and RAM are unpublished; the frontend's
     footprint (about 50–70 MB) should fit, but this is unmeasured there.
+
+## 14. Implementation notes
+
+What the first working path (comment → acknowledgement → local executor) does
+differently from the sections above, and what it leaves out. Each difference is
+deliberate; the sections above were edited where they stated something that is
+no longer true.
+
+Changed:
+
+- **Marker.** The marker has a `url` field holding the link to the run, so the
+    status line can show it after a restart without asking the executor. A
+    marker without the field still parses.
+- **Job id.** A random UUID in hex, not a ULID. Nothing sorts jobs by id, so
+    the extra dependency bought nothing.
+- **Signature check.** Done with the standard library in `rebot.github`, so
+    the check does not depend on the client library.
+- **Run id on a finished job.** If the executor's handle arrives after the job
+    is already terminal, the comment is left as it is and the run id is not
+    recorded: rewriting the body would need the result again. Only inline jobs
+    and very fast local jobs can hit this, and neither needs the id afterwards.
+
+Not built yet:
+
+- **GitHub client.** `rebot.github` declares the port (`GitHubClient`); the
+    implementation on the client library waits for the registered App. The
+    frontend is tested against an in-memory fake.
+- **Actions executor, reusable workflow, stub.** Only run correlation exists.
+- **Recovery on startup and the `workflow_run` ingress.** Executors implement
+    `recover`, but nothing scans for open jobs yet.
+- **`cancel`.** The command is registered and answers that it is not
+    implemented. `LocalExecutor.cancel` works and is not wired to it.
+- **opencode runner.** An agent job in a repository configured for opencode
+    reports that the agent is not supported yet (blocked on spike S5).
+- **Deployment wiring.** `LocalExecutor` takes the launcher and the unsafe
+    switch as constructor arguments. Reading `REBOT_LOCAL_LAUNCHER`,
+    `REBOT_LOCAL_UNSAFE` and `REBOT_EXECUTOR_HEAVY` from the environment comes
+    with the application's settings.
+
+Limits of the local executor as built:
+
+- **Never-started jobs are failed, not re-submitted.** The job envelope is
+    written to the job's directory before the worker starts; recovery reads a
+    result file if there is one and otherwise reports the job as lost. Section
+    4.7 asks for a re-submit, which needs the frontend to rebuild the envelope.
+- **Running jobs do not survive a frontend restart.** They are tracked in
+    memory. After a restart, recovery reports their results if they finished
+    and reports them lost otherwise.
+- **The launcher must expose the job directory at the same path** inside the
+    container; `{job_dir}` in the launcher's arguments is replaced with it.
+- **Network policy is the launcher's job.** Without a launcher, an agent job
+    has the host's network, not only the model endpoint.

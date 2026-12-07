@@ -1,0 +1,18 @@
+{
+  "name": "rebot",
+  "url": "https://github.com/grAItools/rebot",
+  "description": "Runs development and review tasks when mentioned in a comment.",
+  "public": false,
+  "hook_attributes": {
+    "url": "https://example.invalid/webhook",
+    "active": true
+  },
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "read",
+    "issues": "write",
+    "pull_requests": "write",
+    "actions": "write"
+  },
+  "default_events": ["issue_comment", "workflow_run"]
+}

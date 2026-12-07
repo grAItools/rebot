@@ -32,9 +32,12 @@ a deployment setting, so moving that work needs no code change.
 | Agent sandbox profiles, result redaction and sanitising     | Implemented     |
 | Status-comment marker and state machine                     | Implemented     |
 | Run correlation and validation for the Actions executor     | Implemented     |
-| Webhook pipeline, outcome sink, GitHub client               | Not implemented |
-| Executors, worker job handlers, agent runners               | Not implemented |
-| Reusable workflow and repository stub                       | Not implemented |
+| Webhook endpoint, pipeline, outcome sink                    | Implemented     |
+| Inline and local executors                                  | Implemented     |
+| Worker: checkout, tool commands, Claude Code runner         | Implemented     |
+| GitHub client on the client library                         | Not implemented |
+| Actions executor, reusable workflow and repository stub     | Not implemented |
+| Startup recovery, `cancel`, opencode runner                 | Not implemented |
 
 ## Rules the code keeps
 
