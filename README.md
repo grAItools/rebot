@@ -18,7 +18,8 @@ authorisation, acknowledgement, a worker run by the local executor, and the
 result on the status comment. The frontend can be
 [run against a registered App](docs/running.md), where quick commands work
 and have been checked on GitHub. The GitHub Actions executor and its workflows
-are implemented and tested against mocks, but have not run on GitHub yet.
+are implemented; the worker workflow has run once on GitHub, the rest of that
+path is tested against mocks only.
 
 ## Installation
 

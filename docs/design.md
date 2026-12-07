@@ -901,6 +901,24 @@ Also observed: the run's `name` and `display_title` both carry the `run-name`
 `triggering_actor` is whoever's token dispatched the run. Runs started within
 a second and finished in about 8 seconds, well inside assumption A3.
 
+Smoke test of the reusable workflow (2026-12-07), run in this repository with
+a temporary stub that called `worker.yml` from the same commit, dispatched by
+hand with an envelope for `lint` on an issue:
+
+- GitHub accepted the workflow, including `cache-mode: none` (the log shows
+    "Cache mode: none"), the job conditions and the concurrency expressions.
+- The tool job ran and the agent job was skipped.
+- `job.workflow_repository` and `job.workflow_sha` resolved to this repository
+    and the dispatched commit, the hash-locked install succeeded, and the worker
+    ran from the checkout.
+- The `rebot-result` artifact, downloaded as a zip, was read by the executor's
+    own reader and held the expected result.
+
+Not covered: a call from another repository (where the two `job.workflow_*`
+properties must name this repository, not the caller), the agent job, a pull
+request, and the path from the App's dispatch through `workflow_run` webhooks
+to the status comment.
+
 Open questions:
 
 - Q1. `@rebot` may not autocomplete in GitHub's mention picker; the App slug
@@ -977,11 +995,10 @@ Not built yet:
 
 Limits of the Actions executor as built:
 
-- **Not yet run on GitHub.** The executor, the reusable workflow and the stub
-    are tested against mocks only. A live run needs this repository to be
-    public (Q3) and a `v1` ref. In particular the `job.workflow_sha` and
-    `job.workflow_repository` properties the workflow uses to fetch its own
-    code are taken from the documentation and are unverified.
+- **Not yet run end to end on GitHub.** The reusable workflow's tool job has
+    run once in this repository (section 13). The executor is tested against
+    mocks only, and the agent job and a call from another repository have not
+    run. A full run needs this repository to be public (Q3) and a `v1` ref.
 - **Never-started jobs are failed, not re-submitted**, for the same reason as
     in the local executor: the frontend cannot rebuild the envelope yet. This
     also covers a job whose frontend died between acknowledgement and submit.
