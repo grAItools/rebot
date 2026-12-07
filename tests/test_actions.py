@@ -3,6 +3,7 @@ import io
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import pytest
 
@@ -87,8 +88,10 @@ def archive(text: str, member: str = "result.json") -> bytes:
     return buffer.getvalue()
 
 
-def result_archive(job_id: str = "01JOB", status: str = "success") -> bytes:
-    result = Result(job_id=job_id, status=status, summary_md="Looks fine.")  # type: ignore[arg-type]
+def result_archive(
+    job_id: str = "01JOB", status: Literal["success", "failure", "error"] = "success"
+) -> bytes:
+    result = Result(job_id=job_id, status=status, summary_md="Looks fine.")
     return archive(result.model_dump_json())
 
 

@@ -545,9 +545,9 @@ Both jobs:
 - Set a fixed `timeout-minutes` ceiling. The per-command timeout from the
     repository config is enforced by the worker, which reads the config anyway.
 - Declare a job-level concurrency group with `cancel-in-progress: true`:
-    `rebot-<issue>-<command>` for `lint`, `docs`, `risk` and `review`, so
-    repeating a command replaces the older run; `rebot-<job id>` for `ask`, so
-    different questions never cancel each other.
+    `rebot-<kind>-<issue>-<command>` for `lint`, `docs`, `risk` and `review`,
+    so repeating a command replaces the older run; `rebot-agent-<job id>` for
+    `ask`, so different questions never cancel each other.
 
 All third-party actions are pinned to commit SHAs. Values from the job
 envelope are passed to steps through `env:`, never interpolated into `run:`.
@@ -979,6 +979,9 @@ Limits of the Actions executor as built:
     code are taken from the documentation and are unverified.
 - **Never-started jobs are failed, not re-submitted**, for the same reason as
     in the local executor: the frontend cannot rebuild the envelope yet.
+- **No advisory note on fork pull requests.** Section 5.4 says the status
+    comment marks `lint` and `docs` results on a fork's pull request as
+    advisory. Nothing writes that note yet.
 - **One page of runs.** Recovery and the concurrency cap look at the 100 most
     recent dispatched runs of the stub from the last three days.
 - **Network.** GitHub-hosted runners cannot restrict the agent job to the

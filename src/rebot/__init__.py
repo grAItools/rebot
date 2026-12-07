@@ -6,6 +6,6 @@ __all__ = ["__version__"]
 
 try:
     __version__ = version("rebot")
-except PackageNotFoundError:  # pragma: no cover - only when run from a source checkout
+except PackageNotFoundError:
     # The reusable workflow runs the worker straight from a checkout.
     __version__ = "0+source"

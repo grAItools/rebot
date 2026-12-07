@@ -1,4 +1,6 @@
 import asyncio
+import importlib
+import importlib.metadata
 
 import httpx2
 import pytest
@@ -31,3 +33,13 @@ def test_secret_source_matches_repositories_case_insensitively():
 def test_worker_rejects_an_invalid_job(tmp_path):
     with pytest.raises(ValueError, match="validation error"):
         main(["--job", "{}", "--result", str(tmp_path / "result.json")])
+
+
+def test_the_version_has_a_fallback_when_running_from_a_source_checkout(monkeypatch):
+    def missing(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(importlib.metadata, "version", missing)
+        assert importlib.reload(rebot).__version__ == "0+source"
+    assert importlib.reload(rebot).__version__ != "0+source"

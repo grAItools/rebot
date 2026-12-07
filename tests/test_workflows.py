@@ -87,6 +87,12 @@ def test_envelope_values_reach_steps_through_the_environment_only(worker):
             assert job["concurrency"]["cancel-in-progress"] is True
 
 
+def test_the_two_jobs_of_a_run_never_share_a_concurrency_group(worker):
+    for kind in Kind:
+        group = worker["jobs"][kind.value]["concurrency"]["group"]
+        assert group.count("rebot-") == group.count(f"rebot-{kind.value}-") >= 1
+
+
 def test_actions_are_pinned_to_commits_and_checkouts_keep_no_credentials(worker):
     for job in worker["jobs"].values():
         for step in job["steps"]:

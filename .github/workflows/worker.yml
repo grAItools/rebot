@@ -36,7 +36,8 @@ jobs:
       pull-requests: read
       issues: read
     concurrency:
-      group: rebot-${{ fromJSON(inputs.job).issue_number }}-${{ fromJSON(inputs.job).command }}
+      # The kind is part of the name so the two jobs of one run never share a group.
+      group: rebot-tool-${{ fromJSON(inputs.job).issue_number }}-${{ fromJSON(inputs.job).command }}
       cancel-in-progress: true
     steps:
       - name: Fetch the worker
@@ -65,6 +66,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rebot-result
+          archive: true
           path: ${{ runner.temp }}/result.json
           retention-days: 1
           if-no-files-found: ignore
@@ -83,8 +85,8 @@ jobs:
       # Repeating a command replaces the older run; questions never cancel each other.
       group: >-
         ${{ fromJSON(inputs.job).command == 'ask'
-        && format('rebot-{0}', fromJSON(inputs.job).id)
-        || format('rebot-{0}-{1}', fromJSON(inputs.job).issue_number, fromJSON(inputs.job).command) }}
+        && format('rebot-agent-{0}', fromJSON(inputs.job).id)
+        || format('rebot-agent-{0}-{1}', fromJSON(inputs.job).issue_number, fromJSON(inputs.job).command) }}
       cancel-in-progress: true
     steps:
       - name: Fetch the worker
@@ -121,6 +123,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rebot-result
+          archive: true
           path: ${{ runner.temp }}/result.json
           retention-days: 1
           if-no-files-found: ignore
