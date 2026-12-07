@@ -1109,8 +1109,35 @@ with the worker taken from this repository's `main`:
 This is one run of one model; it shows the mechanism works, not how good
 reviews are in general.
 
-Not covered yet: a pull request from a fork, a failing or cancelled run, and
-recovery against real data.
+`run` (2026-12-07), section 5.5. The private test repository listed four
+workflows; the frontend ran locally behind the relay.
+
+- A listed workflow ran and its comment went from `queued` to `done`. The
+    workflow printed the `rebot` input: the eight fields, with the pull
+    request's head and base commits.
+- A workflow that exits non-zero was reported as `failed` with the fixed
+    sentence and the link.
+- A workflow without the `rebot` input was refused by GitHub at dispatch; the
+    comment named the file and the input.
+- A name that is not listed got the reply that lists the names, and nothing
+    was dispatched.
+- `cancel` cancelled a running workflow; GitHub showed the run as cancelled.
+- The frontend was stopped while a run was in progress and the run finished
+    meanwhile. Recovery, run once for that repository, read the run by the id
+    in the marker and set the comment to `done`. No second run was started.
+
+Every delivery arrived twice during part of this test, because a second relay
+client was running by mistake. Jobs and status updates were not duplicated.
+The reply to the unknown name was posted twice: replies that are not tied to a
+job have no marker, so only the delivery-id cache (4.5), which is not
+implemented, would prevent that.
+
+Not checked on GitHub: a workflow with a minimum role above the commenter's
+(the only account available is an administrator), and a run whose id was never
+recorded. Both are covered by tests.
+
+Not covered yet: a pull request from a fork, a failing or cancelled run of the
+worker, and recovery of worker jobs against real data.
 
 Open questions:
 
