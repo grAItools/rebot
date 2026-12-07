@@ -13,7 +13,16 @@ def test_job_rejects_unknown_fields_and_versions(job):
     with pytest.raises(ValidationError):
         Job.model_validate({**data, "token": "secret"})
     with pytest.raises(ValidationError):
-        Job.model_validate({**data, "schema_version": 2})
+        Job.model_validate({**data, "schema_version": 3})
+
+
+def test_the_pull_request_text_needs_envelope_version_2(job):
+    data = job.model_dump()
+    described = {"pr_title": "Fix it", "pr_body": "Details."}
+    assert Job.model_validate({**data, "schema_version": 2, **described}).pr_title == "Fix it"
+    assert Job.model_validate({**data, "schema_version": 2}).pr_body is None
+    with pytest.raises(ValidationError, match="schema_version 2"):
+        Job.model_validate({**data, **described})
 
 
 def test_result_carries_only_the_job_id():

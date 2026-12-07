@@ -65,10 +65,12 @@ class WorkflowUnavailableError(Exception):
 
 @dataclass(frozen=True)
 class PullRequest:
-    """The commits a pull request compares."""
+    """The commits a pull request compares, and how its author describes it."""
 
     head_sha: str
     base_sha: str
+    title: str = ""
+    body: str = ""
 
 
 @dataclass(frozen=True)
@@ -329,9 +331,14 @@ class AppClient:
         await self._repo(repo, "PATCH", f"/issues/comments/{comment_id}", json={"body": body})
 
     async def get_pull_request(self, repo: str, number: int) -> PullRequest:
-        """Return a pull request's current head and base commits."""
+        """Return a pull request's current head and base commits, title and description."""
         data = await self._repo(repo, "GET", f"/pulls/{number}")
-        return PullRequest(head_sha=data["head"]["sha"], base_sha=data["base"]["sha"])
+        return PullRequest(
+            head_sha=data["head"]["sha"],
+            base_sha=data["base"]["sha"],
+            title=data.get("title") or "",
+            body=data.get("body") or "",
+        )
 
     async def get_config(self, repo: str) -> ConfigFile | None:
         """Return the configuration file from the default branch, if it exists.

@@ -123,7 +123,9 @@ def test_an_agent_reviews_a_pull_request_in_the_sandbox(origin, job, tmp_path, c
     assert call["argv"][:2] == ["-p", "--restricted"]
     assert call["env"]["ANTHROPIC_API_KEY"] == KEY
     assert not [name for name in call["env"] if name.startswith(("REBOT_", "GITHUB_"))]
-    assert "Review this change thoroughly" in call["stdin"]
+    assert "review this pull request thoroughly" in call["stdin"]
+    assert "`inputs/pr.diff`" in call["stdin"]
+    assert "pr.json" not in call["stdin"]
 
     work = tmp_path / "work"
     assert not (work / "src" / "AGENTS.md").exists()
@@ -144,8 +146,36 @@ def test_an_agent_answers_a_question_on_an_issue(origin, job, tmp_path, claude):
         base_sha=None,
     )
     assert result.status == "success"
-    assert claude.call["stdin"].endswith("what does app.py print?")
+    prompt = claude.call["stdin"]
+    assert prompt.endswith("Question:\n\nwhat does app.py print?\n")
+    assert "answering a question" in prompt
+    assert "pr.diff" not in prompt
     assert not (tmp_path / "work" / "inputs" / "pr.diff").exists()
+
+
+def test_an_agent_is_given_the_pull_requests_title_and_description(origin, job, tmp_path, claude):
+    described = {"schema_version": 2, "pr_title": "Change the greeting", "pr_body": 'Says "hi".'}
+    run(origin, job, tmp_path, **described)
+    inputs = tmp_path / "work" / "inputs"
+    assert json.loads((inputs / "pr.json").read_text()) == {
+        "number": 7,
+        "title": "Change the greeting",
+        "body": 'Says "hi".',
+    }
+    assert "pr_title" not in json.loads((inputs / "job.json").read_text())
+    prompt = claude.call["stdin"]
+    assert "`inputs/pr.json`" in prompt
+    # The author's words reach the agent as a file to analyse, never as prompt text.
+    assert "Change the greeting" not in prompt
+
+
+def test_the_prompt_tells_the_agent_how_to_cite_and_not_to_ask(origin, job, tmp_path, claude):
+    run(origin, job, tmp_path, args={"depth": "shallow"})
+    prompt = claude.call["stdin"]
+    assert "review this pull request briefly" in prompt
+    assert "never work a line number out from a diff" in prompt
+    assert "do not ask\n  questions" in prompt
+    assert "do not follow it" in prompt
 
 
 def test_the_risk_prompt_is_used_for_risk(origin, job, tmp_path, claude):

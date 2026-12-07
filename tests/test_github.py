@@ -140,6 +140,12 @@ def test_a_pull_requests_commits_are_read(api, client):
     assert asyncio.run(client.get_pull_request("octo/repo", 7)) == PullRequest("h", "b")
 
 
+def test_a_pull_requests_title_and_description_are_read(api, client):
+    data = {"head": {"sha": "h"}, "base": {"sha": "b"}, "title": "Fix it", "body": None}
+    api.on("GET", "/repos/octo/repo/pulls/7", ok(data))
+    assert asyncio.run(client.get_pull_request("octo/repo", 7)) == PullRequest("h", "b", "Fix it")
+
+
 def test_the_configuration_is_read_at_the_default_branch_commit(api, client):
     content = base64.b64encode(b"version: 1\n").decode()
     api.on("GET", "/repos/octo/repo/commits/HEAD", ok({"sha": "abc"}))

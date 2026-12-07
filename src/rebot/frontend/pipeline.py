@@ -36,6 +36,12 @@ SETUP_MESSAGE = (
     f"This repository is not set up for rebot yet: add `{CONFIG_PATH}` to the default "
     "branch. See the rebot documentation for the file's format."
 )
+# Limits on the pull request text an agent job carries. The envelope travels as
+# one workflow input, so a long description must not crowd out the rest of it.
+MAX_PR_TITLE_CHARS = 300
+MAX_PR_BODY_CHARS = 10_000
+TRUNCATED_NOTE = "\n[shortened by rebot]"
+
 BUSY_MESSAGE = "This repository is at its limit of running jobs. Try again when one finishes."
 
 type Submit = Callable[[], Awaitable[None]]
@@ -86,6 +92,19 @@ def _request_from(payload: Mapping[str, Any], bot_name: str) -> tuple[_Request, 
         commenter=sender["login"],
     )
     return request, mention.command, mention.arg_text
+
+
+def _plain(text: str, limit: int) -> str:
+    """Prepare a pull request's title or description for the job envelope.
+
+    Control characters other than newline and tab are dropped, so that the
+    text at most doubles in length when the envelope is written as JSON, and
+    the text is cut to ``limit`` characters.
+    """
+    kept = "".join(
+        char for char in text.replace("\r\n", "\n") if char in "\n\t" or char.isprintable()
+    )
+    return kept if len(kept) <= limit else kept[:limit] + TRUNCATED_NOTE
 
 
 def _one_line(text: str) -> str:
@@ -216,12 +235,18 @@ class Pipeline:
                     continue
 
             await self._client.add_reaction(request.repo, request.comment_id, REACTION_SEEN)
+            spec, args, config = accepted.spec, accepted.args, accepted.config
             head_sha = base_sha = None
+            described: dict[str, Any] = {}
             if request.is_pull_request:
                 pull = await self._client.get_pull_request(request.repo, request.issue_number)
                 head_sha, base_sha = pull.head_sha, pull.base_sha
-
-            spec, args, config = accepted.spec, accepted.args, accepted.config
+                if spec.kind is Kind.AGENT:
+                    described = {
+                        "schema_version": 2,
+                        "pr_title": _plain(pull.title, MAX_PR_TITLE_CHARS),
+                        "pr_body": _plain(pull.body, MAX_PR_BODY_CHARS),
+                    }
             job_id = uuid.uuid4().hex
             what = _one_line(spec.describe(args))
             if head_sha and spec.tier is Tier.HEAVY:
@@ -248,6 +273,7 @@ class Pipeline:
                 trigger_comment_id=request.comment_id,
                 status_comment_id=status_comment_id,
                 created_at=datetime.now(UTC),
+                **described,
             )
 
     async def _submit(self, executor: Executor, job: Job) -> None:

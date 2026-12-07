@@ -7,9 +7,9 @@ other types stay inside one process. See sections 4.6-4.9 of ``docs/design.md``.
 from dataclasses import dataclass
 from datetime import datetime
 from enum import IntEnum, StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class Tier(StrEnum):
@@ -50,7 +50,9 @@ class Job(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
+    """``2`` adds ``pr_title`` and ``pr_body``; the frontend emits it only when
+    a job carries them."""
     id: str
     command: str
     args: dict[str, Any]
@@ -68,6 +70,16 @@ class Job(BaseModel):
     trigger_comment_id: int
     status_comment_id: int
     created_at: datetime
+    pr_title: str | None = None
+    """Title of the pull request, for agent commands. Untrusted: its author wrote it."""
+    pr_body: str | None = None
+    """Description of the pull request, shortened by the frontend. Untrusted."""
+
+    @model_validator(mode="after")
+    def _fields_match_version(self) -> Self:
+        if self.schema_version == 1 and (self.pr_title is not None or self.pr_body is not None):
+            raise ValueError("pr_title and pr_body need schema_version 2")
+        return self
 
 
 class Result(BaseModel):

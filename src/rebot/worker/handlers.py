@@ -79,14 +79,22 @@ def run_tool(job: Job, config: RepoConfig, workspace: Workspace) -> Result:
     )
 
 
-def _write_inputs(job: Job, workspace: Workspace) -> None:
+def _write_inputs(job: Job, workspace: Workspace) -> list[str]:
+    """Write the files an agent is given and return their names."""
     inputs = workspace.inputs
-    (inputs / "job.json").write_text(job.model_dump_json(indent=2), encoding="utf-8")
+    described = {"pr_title", "pr_body"}
+    files = {"job.json": job.model_dump_json(indent=2, exclude=described)}
     if job.is_pull_request:
-        span = f"{job.base_sha}...{job.head_sha}"
-        (inputs / "pr.diff").write_text(git(workspace.checkout, "diff", span), encoding="utf-8")
-        log = git(workspace.checkout, "log", "--no-decorate", f"{job.base_sha}..{job.head_sha}")
-        (inputs / "pr.log").write_text(log, encoding="utf-8")
+        if job.pr_title is not None:
+            pull = {"number": job.issue_number, "title": job.pr_title, "body": job.pr_body or ""}
+            files["pr.json"] = json.dumps(pull, indent=2, ensure_ascii=False)
+        files["pr.diff"] = git(workspace.checkout, "diff", f"{job.base_sha}...{job.head_sha}")
+        files["pr.log"] = git(
+            workspace.checkout, "log", "--no-decorate", f"{job.base_sha}..{job.head_sha}"
+        )
+    for name, text in files.items():
+        (inputs / name).write_text(text, encoding="utf-8")
+    return list(files)
 
 
 def _claude_code(prompt: str, env: dict[str, str], max_turns: int, cwd: Path) -> tuple[bool, str]:
@@ -126,10 +134,10 @@ def run_agent(job: Job, config: RepoConfig, workspace: Workspace, model_key: str
             summary_md=f"The `{config.agent.value}` agent is not supported by this version yet.",
         )
     strip_agent_config(workspace.checkout)
-    _write_inputs(job, workspace)
+    inputs = _write_inputs(job, workspace)
     provider = provider_env(config.agent, config.provider, config.model, config.base_url, model_key)
     env = {**base_env(), **provider.env, "ANTHROPIC_MODEL": config.model}
     succeeded, text = _claude_code(
-        build_prompt(job), env, config.limits.agent_max_turns, workspace.root
+        build_prompt(job, inputs), env, config.limits.agent_max_turns, workspace.root
     )
     return Result(job_id=job.id, status="success" if succeeded else "error", summary_md=text)

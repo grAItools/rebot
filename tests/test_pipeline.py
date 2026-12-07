@@ -3,12 +3,20 @@ from datetime import UTC, datetime
 
 import pytest
 
+from rebot.commands.builtin import MAX_ASK_PROMPT_BYTES
+from rebot.executors.actions import MAX_INPUT_CHARS
 from rebot.executors.base import ExecutorError
 from rebot.executors.inline import InlineExecutor
-from rebot.frontend.pipeline import BUSY_MESSAGE, SETUP_MESSAGE, Pipeline
+from rebot.frontend.pipeline import (
+    BUSY_MESSAGE,
+    MAX_PR_BODY_CHARS,
+    SETUP_MESSAGE,
+    TRUNCATED_NOTE,
+    Pipeline,
+)
 from rebot.frontend.sink import StatusCommentSink
 from rebot.frontend.status import parse_marker
-from rebot.github import Comment, ConfigFile
+from rebot.github import Comment, ConfigFile, PullRequest
 from rebot.models import Job, JobHandle, JobState, Tier
 
 
@@ -162,6 +170,33 @@ def test_a_heavy_job_records_the_commits_and_the_run(pipeline, github, heavy, pa
     assert "deep review of `aaaaaaa` · agent `claude-code`" in github.last
     assert "[run](https://example.com/run/1)" in github.last
     assert parse_marker(github.last).run_id == "run-1"
+
+
+def test_an_agent_job_carries_the_pull_requests_title_and_description(
+    pipeline, github, heavy, payload
+):
+    github.pull = PullRequest("a" * 40, "b" * 40, "Fix\x00 it", "One\r\ntwo\x1b[0m\tthree")
+    handle(pipeline, payload("@rebot review"))
+    (job,) = heavy.jobs
+    assert (job.schema_version, job.pr_title, job.pr_body) == (2, "Fix it", "One\ntwo[0m\tthree")
+
+
+def test_a_tool_job_keeps_the_first_envelope_version(pipeline, github, heavy, payload):
+    github.pull = PullRequest("a" * 40, "b" * 40, "Fix it", "Details.")
+    handle(pipeline, payload("@rebot lint"))
+    (job,) = heavy.jobs
+    assert (job.schema_version, job.pr_title, job.pr_body) == (1, None, None)
+
+
+def test_the_longest_pull_request_text_still_fits_in_a_dispatch(pipeline, github, heavy, payload):
+    # Quotes and newlines double in length when the envelope is written as JSON.
+    github.pull = PullRequest("a" * 40, "b" * 40, '"' * 5000, '"\n' * 50_000)
+    handle(pipeline, payload("@rebot ask " + '"' * (MAX_ASK_PROMPT_BYTES - 1)))
+    (job,) = heavy.jobs
+    assert job.pr_body is not None
+    assert job.pr_body.endswith(TRUNCATED_NOTE)
+    assert len(job.pr_body) == MAX_PR_BODY_CHARS + len(TRUNCATED_NOTE)
+    assert len(job.model_dump_json()) < MAX_INPUT_CHARS - 1000
 
 
 def test_a_redelivered_webhook_does_not_start_a_second_job(pipeline, github, heavy, payload):

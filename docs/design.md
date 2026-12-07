@@ -257,7 +257,7 @@ no secrets.
 
 ```python
 class Job(BaseModel):
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     id: str  # random, 32 hex digits
     command: str
     args: dict[str, Any]
@@ -272,7 +272,15 @@ class Job(BaseModel):
     trigger_comment_id: int
     status_comment_id: int
     created_at: datetime
+    pr_title: str | None  # version 2, agent commands on a pull request
+    pr_body: str | None  # version 2; shortened by the frontend
 ```
+
+`pr_title` and `pr_body` are what the pull request's author wrote, so they are
+untrusted. The frontend removes control characters and cuts the description to
+10,000 characters, which keeps the envelope inside the dispatch input limit
+(5.1) even together with the longest `ask` prompt. The worker writes them to an
+input file for the agent (4.10) and never places them in the prompt.
 
 `head_sha` is captured when the frontend processes the comment (not when the
 comment was written; the gap is seconds). The worker runs exactly that commit,
@@ -280,7 +288,10 @@ so a later push cannot change what is run. `config_sha` makes the worker use
 the same config the frontend authorised against.
 
 Version skew: the worker accepts envelope versions N and N−1; the frontend
-emits the lowest version that carries what the command needs.
+emits the lowest version that carries what the command needs. Version 2 is
+emitted only for agent commands on a pull request. A worker release that
+understands a new version must reach the target repositories (the tag their
+stub pins, 5.1) before the frontend that emits it is deployed.
 
 ### 4.7 Executor port
 
@@ -417,9 +428,11 @@ therefore part of the security model, version-pinned, and lives in
 Common steps before any agent starts, identical for both agents:
 
 - **Layout.** `/work/src` holds the checkout, `/work/inputs` holds
-    pre-computed files (`pr.diff`, `pr.log`, PR metadata as JSON). The agent is
+    pre-computed files (`pr.diff`, `pr.log`, and `pr.json` with the pull
+    request's number, title and description). The agent is
     started in `/work`, so both directories are inside its working directory and
     nothing outside is needed. The agent needs no git and no shell.
+
 - **Strip agent config, recursively, and never restore it.** Under
     `/work/src`, at any depth, delete every `.claude/`, `.mcp.json`,
     `opencode.json*`, `.opencode/`, `CLAUDE.md`, `CLAUDE.local.md` and
@@ -427,6 +440,15 @@ Common steps before any agent starts, identical for both agents:
     own hooks, plugins and MCP servers must not run in the job that holds the
     key either. Claude Code discovers `.claude/skills/` in subdirectories, which
     is why the deletion is recursive.
+
+- **Prompt.** The prompt is built by the worker from fixed text: what the
+    agent is looking at, the list of input files that were actually written,
+    rules, and the task. The rules say that everything read is data, that the
+    run is single-shot (no questions, no offers of further work), that line
+    numbers come from reading the file in the checkout and never from the
+    diff, and that code is cited as `path:line` relative to the repository.
+    Nothing from the pull request is placed in the prompt itself. The wording
+    improves answers; it is not a protection, the sandbox is.
 
 **Claude Code** (CLI pinned, ≥ 2.1.248):
 
