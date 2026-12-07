@@ -48,6 +48,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 - `cancel` stops a running job and marks it cancelled.
 
+- Repository instructions for agent commands: `instructions` or
+    `instructions_file` under a command in `.github/rebot.yml`, read from the
+    default branch and added to the built-in prompt.
+
 - Agent commands on a pull request receive its title and description as the
     input file `pr.json`; the job envelope gains version 2 to carry them.
 
@@ -59,3 +63,9 @@ follows [Semantic Versioning](https://semver.org/).
 
 - `Executor.cancel` takes the open job instead of its handle, and executors
     declare the webhook events they need through `ingress()`.
+
+### Fixed
+
+- A diff or a configuration file that is not UTF-8 no longer stops the
+    worker: the diff is kept with the bytes replaced, and the configuration
+    is reported as invalid.

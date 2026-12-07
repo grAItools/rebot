@@ -68,3 +68,38 @@ def test_claude_code_through_openrouter_requires_a_claude_model():
     assert parse_config(text).agent is Agent.CLAUDE_CODE
     with pytest.raises(ConfigError, match="Claude models only"):
         parse_config(text.replace("anthropic/claude-sonnet-5.5", "openai/gpt-x"))
+
+
+BASE = "version: 1\nagent: claude-code\nprovider: anthropic\nmodel: claude-x\ncommands:\n"
+
+
+def test_agent_commands_take_instructions_inline_or_from_a_file():
+    config = parse_config(
+        BASE + "  review: { instructions: Flag raw SQL. }\n"
+        "  ask: { instructions_file: .github/rebot/ask.md }\n"
+    )
+    assert config.command("review").instructions == "Flag raw SQL."
+    assert config.command("ask").instructions_file == ".github/rebot/ask.md"
+    assert config.command("risk").instructions is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ("lint: { run: x, instructions: y }", "only agent commands take instructions"),
+        ("help: { instructions_file: a.md }", "only agent commands take instructions"),
+        ("review: { instructions: y, instructions_file: a.md }", "not both"),
+        ("review: { instructions: '' }", "at least 1 character"),
+        (f"review: {{ instructions: {'y' * 16_001} }}", "at most 16000 characters"),
+        ("review: { instructions_file: /etc/passwd }", "plain path relative"),
+        ("review: { instructions_file: ../other/a.md }", "plain path relative"),
+        ("review: { instructions_file: docs/../../a.md }", "plain path relative"),
+        ("review: { instructions_file: 'docs\\\\a.md' }", "plain path relative"),
+        ("review: { instructions_file: docs//a.md }", "plain path relative"),
+        ("review: { instructions_file: . }", "plain path relative"),
+        ('review: { instructions_file: "a\\nb.md" }', "plain path relative"),
+    ],
+)
+def test_bad_instructions_settings_are_rejected(settings, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_config(BASE + f"  {settings}\n")

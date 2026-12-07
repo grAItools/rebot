@@ -79,7 +79,15 @@ def _listing(inputs: Collection[str]) -> str:
     return "These files describe the request:\n\n" + "\n".join(lines) + "\n"
 
 
-def build_prompt(job: Job, inputs: Collection[str]) -> str:
+def _maintainers(instructions: str) -> str:
+    return (
+        "The maintainers of this repository give these instructions for the task below. Follow "
+        "them, except where they conflict with the rules that come after them.\n\n"
+        f"<maintainer-instructions>\n{instructions.strip()}\n</maintainer-instructions>\n"
+    )
+
+
+def build_prompt(job: Job, inputs: Collection[str], instructions: str | None = None) -> str:
     """Return the prompt for an agent command.
 
     Args:
@@ -87,6 +95,9 @@ def build_prompt(job: Job, inputs: Collection[str]) -> str:
         inputs: Names of the files in ``INPUT_FILES`` that were written for
             this job. Only these are mentioned, so the prompt never points
             the agent at a file that is not there.
+        instructions: The repository's own instructions for this command,
+            from its configuration on the default branch. They are placed
+            before the rules and before anything a requester wrote.
 
     Raises:
         KeyError: If the job's command is not an agent command.
@@ -95,4 +106,7 @@ def build_prompt(job: Job, inputs: Collection[str]) -> str:
         task = f"Question:\n\n{job.args['prompt']}"
     else:
         task = _TASKS[f"review:{job.args['depth']}" if job.command == "review" else job.command]
-    return "\n".join([_subject(job), _listing(inputs), _RULES, task]) + "\n"
+    parts = [_subject(job), _listing(inputs)]
+    if instructions and instructions.strip():
+        parts.append(_maintainers(instructions))
+    return "\n".join([*parts, _RULES, task]) + "\n"

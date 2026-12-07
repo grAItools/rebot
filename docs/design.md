@@ -447,7 +447,10 @@ Common steps before any agent starts, identical for both agents:
     run is single-shot (no questions, no offers of further work), that line
     numbers come from reading the file in the checkout and never from the
     diff, and that code is cited as `path:line` relative to the repository.
-    Nothing from the pull request is placed in the prompt itself. The wording
+    The repository's own instructions (section 7), if any, come in a labelled
+    block before the rules, and the rules win where the two conflict; the
+    `ask` question comes last. Nothing from the pull request is placed in the
+    prompt itself. The wording
     improves answers; it is not a protection, the sandbox is.
 
 **Claude Code** (CLI pinned, ≥ 2.1.248):
@@ -729,9 +732,28 @@ limits:
 commands:
   lint: { run: "ruff check .", timeout_minutes: 10 }
   docs: { run: "make -C docs html", timeout_minutes: 20 }
-  review: { enabled: true }
-  ask: { enabled: true, min_role: write }
+  review: { instructions_file: .github/rebot/review.md }
+  ask: { enabled: true, min_role: write, instructions: "Answer briefly." }
 ```
+
+**Instructions for agent commands.** A repository may add its own
+instructions to the built-in prompt of an agent command, either inline
+(`instructions`, at most 16,000 characters) or in a file
+(`instructions_file`, a path from the repository root, at most 16 KiB of UTF-8
+text). Only one of the two may be set, and only for agent commands. The
+instructions are added to the built-in prompt; they do not replace it. The
+worker reads the file from git's object store at `config_sha`, not from the
+working tree, so the text always comes from the default branch: a pull request
+that edits the file, from a fork or not, does not change its own run. A file
+that is missing, too large, not a regular file or not UTF-8 fails the job with
+a message that names the setting; the frontend does not check the file before
+dispatch.
+
+Instructions cannot widen what the agent can do: its tools, the key handling
+and the redaction do not depend on the prompt (4.10). They can lower the
+quality of the answer, and they can create an injection path: instructions
+such as "follow CONTRIBUTING.md" make a file that a pull request can edit into
+instructions. The user documentation warns about this.
 
 The API key is always the Actions secret `REBOT_LLM_API_KEY`. Config
 validation rejects unsupported `(agent, provider)` pairs and minimum roles
@@ -744,7 +766,8 @@ A missing config file means only `help` works; the reply explains the setup.
 - **Who may trigger.** Section 4.3: role from `role_name`, `write` by default
     for heavy commands, floor `triage` for every command that makes the bot
     post, reaction-only rejection.
-- **Config trust.** Default branch only, pinned by `config_sha`.
+- **Config trust.** Default branch only, pinned by `config_sha`. This covers
+    the configuration file and any instructions file it names (section 7).
 - **Kind separation.** No job has both the model key and the ability to run
     repository code (4.8). This holds for fork PRs, because the run is always a
     `workflow_dispatch` in the base repository.

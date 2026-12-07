@@ -12,10 +12,10 @@ from pathlib import Path
 
 from rebot.agents.providers import Agent, provider_env
 from rebot.agents.sandbox import CLAUDE_CODE_SETTINGS, claude_code_argv, strip_agent_config
-from rebot.config import RepoConfig
+from rebot.config import MAX_INSTRUCTIONS_BYTES, RepoConfig
 from rebot.models import Job, Result
 from rebot.worker.prompts import build_prompt
-from rebot.worker.workspace import Workspace, git
+from rebot.worker.workspace import Workspace, WorkspaceError, git, read_at
 
 # Enough of a tool's output to see what failed without flooding the comment.
 MAX_OUTPUT_CHARS = 20_000
@@ -97,6 +97,27 @@ def _write_inputs(job: Job, workspace: Workspace) -> list[str]:
     return list(files)
 
 
+def _instructions(job: Job, config: RepoConfig, workspace: Workspace) -> str | None:
+    """Return the repository's own instructions for the job's command, if any.
+
+    A file is read at ``config_sha``, the commit the configuration came from,
+    so a pull request that edits the file does not change its own run.
+
+    Raises:
+        WorkspaceError: If the configured file cannot be used.
+    """
+    settings = config.command(job.command)
+    path = settings.instructions_file
+    if path is None:
+        return settings.instructions
+    try:
+        return read_at(workspace.checkout, job.config_sha, path, MAX_INSTRUCTIONS_BYTES)
+    except WorkspaceError as error:
+        raise WorkspaceError(
+            f"`{path}` (`commands.{job.command}.instructions_file`) {error}."
+        ) from error
+
+
 def _claude_code(prompt: str, env: dict[str, str], max_turns: int, cwd: Path) -> tuple[bool, str]:
     settings_file = cwd / "claude-settings.json"
     settings_file.write_text(json.dumps(CLAUDE_CODE_SETTINGS), encoding="utf-8")
@@ -133,11 +154,15 @@ def run_agent(job: Job, config: RepoConfig, workspace: Workspace, model_key: str
             status="error",
             summary_md=f"The `{config.agent.value}` agent is not supported by this version yet.",
         )
+    try:
+        instructions = _instructions(job, config, workspace)
+    except WorkspaceError as error:
+        return Result(job_id=job.id, status="error", summary_md=str(error))
     strip_agent_config(workspace.checkout)
     inputs = _write_inputs(job, workspace)
     provider = provider_env(config.agent, config.provider, config.model, config.base_url, model_key)
     env = {**base_env(), **provider.env, "ANTHROPIC_MODEL": config.model}
     succeeded, text = _claude_code(
-        build_prompt(job, inputs), env, config.limits.agent_max_turns, workspace.root
+        build_prompt(job, inputs, instructions), env, config.limits.agent_max_turns, workspace.root
     )
     return Result(job_id=job.id, status="success" if succeeded else "error", summary_md=text)

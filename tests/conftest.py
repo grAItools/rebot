@@ -269,6 +269,10 @@ class FakeClaude:
         self.reply(json.dumps({"result": text}))
 
     @property
+    def called(self) -> bool:
+        return (self._directory / "call.json").exists()
+
+    @property
     def call(self) -> dict[str, Any]:
         call: dict[str, Any] = json.loads(
             (self._directory / "call.json").read_text(encoding="utf-8")

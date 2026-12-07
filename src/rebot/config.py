@@ -4,6 +4,7 @@ The file is always read from the default branch, never from a pull request.
 See section 7 of ``docs/design.md``.
 """
 
+from pathlib import PurePosixPath
 from typing import Any, Literal, Self
 
 import yaml
@@ -11,10 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from rebot.agents.providers import Agent, UnsupportedProviderError, provider_env
 from rebot.commands import REGISTRY
-from rebot.models import Tier
+from rebot.models import Kind, Tier
 from rebot.roles import HEAVY_COMMAND_FLOOR, REPLY_FLOOR, Role
 
 CONFIG_PATH = ".github/rebot.yml"
+
+# Longest instructions a repository may give an agent command, inline or in a file.
+MAX_INSTRUCTIONS_CHARS = 16_000
+MAX_INSTRUCTIONS_BYTES = 16 * 1024
 
 
 class ConfigError(Exception):
@@ -41,6 +46,28 @@ class CommandConfig(_Model):
     timeout_minutes: int = Field(default=15, ge=1, le=120)
     min_role: Role | None = None
     """Overrides the command's default minimum role."""
+    instructions: str | None = Field(default=None, min_length=1, max_length=MAX_INSTRUCTIONS_CHARS)
+    """Extra instructions for an agent command, added to its built-in prompt."""
+    instructions_file: str | None = None
+    """Path, from the repository root, of a file holding such instructions. It
+    is read at the commit the configuration was read at."""
+
+    @field_validator("instructions_file")
+    @classmethod
+    def _repository_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        path = PurePosixPath(value)
+        plain = value.isprintable() and "\\" not in value and str(path) == value
+        if not plain or path.is_absolute() or ".." in path.parts or value == ".":
+            raise ValueError("must be a plain path relative to the repository root")
+        return value
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if self.instructions is not None and self.instructions_file is not None:
+            raise ValueError("give either instructions or instructions_file, not both")
+        return self
 
     @field_validator("min_role", mode="before")
     @classmethod
@@ -75,6 +102,10 @@ class RepoConfig(_Model):
             spec = REGISTRY.get(name)
             if spec is None:
                 raise ValueError(f"unknown command {name!r}")
+            if spec.kind is not Kind.AGENT and (
+                command.instructions is not None or command.instructions_file is not None
+            ):
+                raise ValueError(f"command {name!r}: only agent commands take instructions")
             floor = HEAVY_COMMAND_FLOOR if spec.tier is Tier.HEAVY else REPLY_FLOOR
             if command.min_role is not None and command.min_role < floor:
                 raise ValueError(

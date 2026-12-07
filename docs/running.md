@@ -98,6 +98,32 @@ repository; the frontend never sees the model key.
 A tool command and an agent command have each run end to end this way. See
 section 14 of the [design](design.md) for what is still untested.
 
+## Instructions for the agent
+
+A repository can add its own instructions to `risk`, `review` and `ask`, for
+example its conventions or what a review should concentrate on. Put them in
+`.github/rebot.yml`, inline or in a file:
+
+```yaml
+commands:
+  review: { instructions_file: .github/rebot/review.md }
+  ask: { instructions: "Answer in one paragraph." }
+```
+
+- The instructions are added to rebot's own prompt; they do not replace it.
+- Inline text may be up to 16,000 characters. A file may be up to 16 KiB of
+    UTF-8 text, and its path is given from the repository root.
+- Both the configuration and the file are read from the default branch, at
+    the same commit. A pull request that edits the file does not change its
+    own run; the new text applies once it is merged.
+- If the file is missing or cannot be used, the command fails with a message
+    that names the setting.
+
+Do not point the agent at other files for its instructions ("follow
+`CONTRIBUTING.md`"). The agent reads those files from the pull request, so
+whoever opens a pull request could then instruct it. Write what the agent
+should do in the instructions themselves.
+
 ## Heavy commands on your machine
 
 With `REBOT_EXECUTOR_HEAVY=local` the worker runs on the frontend's host.

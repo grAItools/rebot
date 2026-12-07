@@ -15,6 +15,7 @@ from rebot.config import CONFIG_PATH
 from rebot.models import Job
 
 GIT_TIMEOUT_SECONDS = 300
+MAX_CONFIG_BYTES = 256 * 1024
 
 
 class WorkspaceError(Exception):
@@ -40,8 +41,29 @@ class Workspace:
         return self.root / INPUTS_DIR
 
 
+def _git_bytes(checkout: Path, *args: str, token: str | None = None) -> bytes:
+    auth = []
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        auth = ["-c", f"http.extraheader=AUTHORIZATION: basic {basic}"]
+    completed = subprocess.run(  # noqa: S603 - fixed program, arguments built by this module
+        ["git", *auth, *args],  # noqa: S607 - git is resolved from the worker's PATH
+        cwd=checkout,
+        capture_output=True,
+        check=False,
+        timeout=GIT_TIMEOUT_SECONDS,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.decode(errors="replace").strip()[-500:]
+        raise WorkspaceError(f"git {args[0]} failed: {detail}")
+    return completed.stdout
+
+
 def git(checkout: Path, *args: str, token: str | None = None) -> str:
-    """Run git in ``checkout`` and return its standard output.
+    """Run git in ``checkout`` and return its standard output as text.
+
+    Output that is not UTF-8, such as a diff of a file in another encoding,
+    is kept with the undecodable bytes replaced.
 
     Args:
         checkout: The repository directory.
@@ -52,21 +74,43 @@ def git(checkout: Path, *args: str, token: str | None = None) -> str:
     Raises:
         WorkspaceError: If git fails.
     """
-    auth = []
-    if token:
-        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        auth = ["-c", f"http.extraheader=AUTHORIZATION: basic {basic}"]
-    completed = subprocess.run(  # noqa: S603 - fixed program, arguments built by this module
-        ["git", *auth, *args],  # noqa: S607 - git is resolved from the worker's PATH
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=GIT_TIMEOUT_SECONDS,
-    )
-    if completed.returncode != 0:
-        raise WorkspaceError(f"git {args[0]} failed: {completed.stderr.strip()[-500:]}")
-    return completed.stdout
+    return _git_bytes(checkout, *args, token=token).decode(errors="replace")
+
+
+_REGULAR_FILE_MODES = frozenset({"100644", "100755"})
+
+
+def read_at(checkout: Path, commit: str, path: str, max_bytes: int) -> str:
+    """Return the text of the file ``path`` as it is at ``commit``.
+
+    The file is read from git's object store, not from the working tree, so
+    what a pull request did to the file does not matter.
+
+    Args:
+        checkout: The repository directory; ``commit`` must have been fetched.
+        commit: The commit to read at.
+        path: Path from the repository root.
+        max_bytes: Largest size accepted.
+
+    Raises:
+        WorkspaceError: If ``path`` is not a regular file at ``commit``, is
+            larger than ``max_bytes`` or is not UTF-8 text. The message is a
+            phrase that reads after the file's name.
+    """
+    # One line per entry: "<mode> <type> <object> <size>\t<path>". A directory
+    # is listed as a single "tree" entry because the path has no trailing slash.
+    listing = git(checkout, "ls-tree", "-l", commit, "--", path)
+    if not listing.strip():
+        raise WorkspaceError("is missing at the recorded commit")
+    mode, kind, blob, size = listing.split("\t", 1)[0].split()
+    if kind != "blob" or mode not in _REGULAR_FILE_MODES:
+        raise WorkspaceError("is not a regular file")
+    if int(size) > max_bytes:
+        raise WorkspaceError(f"is larger than {max_bytes} bytes")
+    try:
+        return _git_bytes(checkout, "cat-file", "blob", blob).decode()
+    except UnicodeDecodeError:
+        raise WorkspaceError("is not UTF-8 text") from None
 
 
 def prepare(job: Job, repo_url: str, token: str | None, root: Path) -> Workspace:
@@ -117,7 +161,7 @@ def prepare(job: Job, repo_url: str, token: str | None, root: Path) -> Workspace
         raise WorkspaceError("the checkout does not match the recorded commit")
 
     try:
-        config_text = git(checkout, "show", f"{job.config_sha}:{CONFIG_PATH}")
+        config_text = read_at(checkout, job.config_sha, CONFIG_PATH, MAX_CONFIG_BYTES)
     except WorkspaceError as error:
-        raise WorkspaceError(f"`{CONFIG_PATH}` is missing at the recorded commit.") from error
+        raise WorkspaceError(f"`{CONFIG_PATH}` {error}.") from error
     return Workspace(root=root, config_text=config_text)
