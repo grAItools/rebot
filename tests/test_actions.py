@@ -335,3 +335,15 @@ def test_cancel_asks_github_to_cancel_the_recorded_run(actions, github, queued):
     assert github.cancelled_runs == []
     asyncio.run(actions.cancel(open_job(github, queued, run_id="77")))
     assert github.cancelled_runs == [77]
+
+
+def test_a_failure_recovering_one_job_does_not_stop_the_others(actions, github, queued, job):
+    github.artifacts[77] = result_archive()
+    github.runs = [run_of(queued, conclusion="success")]
+    broken = replace(open_job(github, queued, age=timedelta(hours=1)))
+    missing = JobRef(job.repo, 7, 424242, "gone")
+    gone_run = run_of(job.model_copy(update={"id": "gone", "status_comment_id": 424242}))
+    github.runs.append(gone_run)
+    gone = OpenJob(missing, JobState.QUEUED, JobHandle("actions"), 1, broken.updated_at)
+    asyncio.run(actions.recover([gone, broken]))
+    assert state(github) is JobState.DONE

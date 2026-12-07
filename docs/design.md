@@ -959,14 +959,19 @@ Changed:
     and fetches the redirect target with no credentials. The archive and the
     result inside it are size-capped, and only `result.json` is read.
 
+- **Recovery.** The loop skips a job whose status comment changed in the last
+    two minutes, so a job between acknowledgement and submission is not taken
+    for a lost one. Its interval is the setting `REBOT_RECOVERY_MINUTES`
+    (`0` turns it off). Redelivery looks at the 100 most recent deliveries
+    only, and treats a delivery that was already redelivered once as settled.
+
+- **`cancel`.** It stops the job named by the start of its id, or the newest
+    unfinished job on the same issue or pull request, and marks it cancelled.
+    It needs the `write` role; the exception in 4.3 for the job's requester is
+    not built, because the requester is not in the marker.
+
 Not built yet:
 
-- **Recovery loop.** `ActionsExecutor.recover` and `LocalExecutor.recover`
-    exist, but nothing scans for open jobs at startup or periodically, and
-    failed webhook deliveries are not redelivered. A missed `workflow_run`
-    delivery therefore leaves a job open.
-- **`cancel`.** The command is registered and answers that it is not
-    implemented. Both executors can cancel; the command is not wired to them.
 - **opencode runner.** An agent job in a repository configured for opencode
     reports that the agent is not supported yet (blocked on spike S5).
 
@@ -978,7 +983,8 @@ Limits of the Actions executor as built:
     `job.workflow_repository` properties the workflow uses to fetch its own
     code are taken from the documentation and are unverified.
 - **Never-started jobs are failed, not re-submitted**, for the same reason as
-    in the local executor: the frontend cannot rebuild the envelope yet.
+    in the local executor: the frontend cannot rebuild the envelope yet. This
+    also covers a job whose frontend died between acknowledgement and submit.
 - **No advisory note on fork pull requests.** Section 5.4 says the status
     comment marks `lint` and `docs` results on a fork's pull request as
     advisory. Nothing writes that note yet.

@@ -48,7 +48,7 @@ class Api:
         path = request.url.path
         if path == "/repos/octo/repo/installation":
             return httpx2.Response(200, json={"id": 5})
-        if path == "/app/installations/5/access_tokens":
+        if path.startswith("/app/installations/") and path.endswith("/access_tokens"):
             return httpx2.Response(
                 201, json={"token": "ghs_token", "expires_at": "2099-01-01T00:00:00Z"}
             )
@@ -269,3 +269,70 @@ def test_a_run_is_cancelled_and_a_finished_one_is_left_alone(api, client):
     api.on("POST", path, ok({"message": "boom"}, 500))
     with pytest.raises(RequestFailed):
         asyncio.run(client.cancel_run("octo/repo", 77))
+
+
+def test_every_installed_repository_is_listed(api, client):
+    api.on("GET", "/app/installations", ok([{"id": 5}, {"id": 6}]))
+    api.on(
+        "GET",
+        "/installation/repositories",
+        ok({"repositories": [{"full_name": "octo/repo"}]}),
+        ok({"repositories": [{"full_name": "Octo/Other"}]}),
+    )
+    assert asyncio.run(client.list_repositories()) == ["octo/repo", "Octo/Other"]
+    # The installation of each repository is now known without another lookup.
+    api.on("GET", "/repos/Octo/Other", ok({"default_branch": "main"}))
+    asyncio.run(client.get_default_branch("Octo/Other"))
+    assert not api.sent("GET", "/repos/Octo/Other/installation")
+
+
+def test_recent_comments_of_the_app_are_listed_with_their_issue(api, client):
+    path = "/repos/octo/repo/issues/comments"
+    mine = comment(1, "rebot[bot]") | {
+        "issue_url": "https://api.github.com/repos/octo/repo/issues/7"
+    }
+    full = [comment(n, "alice") for n in range(100)]
+    api.on("GET", path, ok(full), ok([mine, comment(2, "alice")]))
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    (found,) = asyncio.run(client.list_recent_bot_comments("octo/repo", since))
+    assert (found.id, found.issue_number, found.author) == (1, 7, "rebot[bot]")
+    first, second = api.sent("GET", path)
+    assert first.url.params["since"] == "2026-12-01T00:00:00Z"
+    assert (first.url.params["page"], second.url.params["page"]) == ("1", "2")
+
+
+def delivery(delivery_id, guid, status, *, redelivery=False, at="2026-12-05T10:00:00Z"):
+    return {
+        "id": delivery_id,
+        "guid": guid,
+        "status_code": status,
+        "redelivery": redelivery,
+        "delivered_at": at,
+    }
+
+
+def test_only_deliveries_that_never_succeeded_and_were_not_retried_need_redelivery(api, client):
+    api.on(
+        "GET",
+        "/app/hook/deliveries",
+        ok(
+            [
+                delivery(1, "ok", 200),
+                delivery(2, "failed", 500),
+                delivery(3, "no-answer", None),
+                delivery(4, "retried", 502),
+                delivery(5, "retried", 502, redelivery=True),
+                delivery(6, "recovered", 500),
+                delivery(7, "recovered", 200, redelivery=True),
+                delivery(8, "too-old", 500, at="2026-11-01T10:00:00Z"),
+            ]
+        ),
+    )
+    since = datetime(2026, 12, 1, tzinfo=UTC)
+    assert asyncio.run(client.list_failed_deliveries(since)) == [2, 3]
+
+
+def test_a_delivery_is_redelivered(api, client):
+    api.on("POST", "/app/hook/deliveries/2/attempts", ok({}, 202))
+    asyncio.run(client.redeliver(2))
+    assert api.sent("POST", "/app/hook/deliveries/2/attempts")

@@ -68,9 +68,12 @@ class FakeGitHub:
         self.runs: list[dict[str, Any]] = []
         self.artifacts: dict[int, bytes] = {}
         self.cancelled_runs: list[int] = []
+        self.repositories = ["octo/repo"]
+        self.failed_deliveries: list[int] = []
+        self.redelivered: list[int] = []
 
     def _store(self, comment_id: int, body: str) -> None:
-        self.comments[comment_id] = Comment(comment_id, body, datetime.now(UTC), BOT_LOGIN)
+        self.comments[comment_id] = Comment(comment_id, body, datetime.now(UTC), BOT_LOGIN, 7)
         self.history.append(body)
 
     @property
@@ -146,6 +149,20 @@ class FakeGitHub:
     async def cancel_run(self, repo: str, run_id: int) -> None:
         self.calls.append(("cancel_run", repo, run_id))
         self.cancelled_runs.append(run_id)
+
+    async def list_repositories(self) -> list[str]:
+        return self.repositories
+
+    async def list_recent_bot_comments(self, repo: str, since: datetime) -> list[Comment]:
+        self.calls.append(("list_recent_bot_comments", repo, since))
+        return [comment for comment in self.comments.values() if comment.updated_at >= since]
+
+    async def list_failed_deliveries(self, since: datetime) -> list[int]:
+        self.calls.append(("list_failed_deliveries", since))
+        return self.failed_deliveries
+
+    async def redeliver(self, delivery_id: int) -> None:
+        self.redelivered.append(delivery_id)
 
 
 @pytest.fixture

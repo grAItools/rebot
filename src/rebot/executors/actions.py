@@ -193,14 +193,20 @@ class ActionsExecutor:
                 repo, await self._client.list_workflow_runs(repo, STUB_WORKFLOW_FILE, since)
             )
             for job in jobs:
-                run = runs.get(job.ref.job_id)
-                if run is not None:
-                    await self._accept(repo, run)
-                elif now - job.updated_at > self._grace:
-                    lost = Result(
-                        job_id=job.ref.job_id, status="error", summary_md=NEVER_STARTED_MESSAGE
-                    )
-                    await self._sink.report(job.ref, JobOutcome(JobState.FAILED, result=lost))
+                try:
+                    await self._recover_job(job, runs.get(job.ref.job_id), now)
+                except Exception:
+                    # One job's failure must not leave the others unrecovered.
+                    logger.exception("recovering job %s failed", job.ref.job_id)
+
+    async def _recover_job(
+        self, job: OpenJob, run: Mapping[str, Any] | None, now: datetime
+    ) -> None:
+        if run is not None:
+            await self._accept(job.ref.repo, run)
+        elif now - job.updated_at > self._grace:
+            lost = Result(job_id=job.ref.job_id, status="error", summary_md=NEVER_STARTED_MESSAGE)
+            await self._sink.report(job.ref, JobOutcome(JobState.FAILED, result=lost))
 
     async def active_jobs(self, repo: str) -> int:
         """Return how many of the bot's runs in ``owner/name`` have not finished."""

@@ -87,3 +87,26 @@ def test_events_an_executor_asked_for_reach_its_handler(github):
     assert post(app, {}, event="workflow_run", signed_with="wrong").status_code == 401
     assert received == [{"workflow_run": {"id": 1}}]
     assert post(app, {}, event="push").json() == {"status": "ignored"}
+
+
+def test_a_background_task_runs_for_as_long_as_the_application(github):
+    events = []
+
+    async def loop():
+        events.append("started")
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            events.append("stopped")
+
+    async def scenario(app):
+        async with app.router.lifespan_context(app):
+            await asyncio.sleep(0)
+            return list(events)
+
+    sink = StatusCommentSink(github)
+    pipeline = Pipeline(github, sink, {Tier.INLINE: InlineExecutor(github, sink)}, "rebot")
+    assert asyncio.run(scenario(create_app(pipeline, SECRET, background=loop))) == ["started"]
+    assert events == ["started", "stopped"]
+    asyncio.run(scenario(create_app()))
+    assert events == ["started", "stopped"]

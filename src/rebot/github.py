@@ -52,6 +52,8 @@ class Comment:
     updated_at: datetime
     author: str = ""
     """Login of the account that posted it."""
+    issue_number: int = 0
+    """The issue or pull request it belongs to; ``0`` when unknown."""
 
 
 class WorkflowUnavailableError(Exception):
@@ -157,6 +159,27 @@ class GitHubClient(Protocol):
         """Ask GitHub to cancel a run. Cancelling a finished run is a no-op."""
         ...
 
+    async def list_repositories(self) -> list[str]:
+        """Return every repository the App is installed on, as ``owner/name``."""
+        ...
+
+    async def list_recent_bot_comments(self, repo: str, since: datetime) -> list[Comment]:
+        """Return the App's own comments in ``repo`` updated since ``since``."""
+        ...
+
+    async def list_failed_deliveries(self, since: datetime) -> list[int]:
+        """Return ids of webhook deliveries since ``since`` that still need redelivery.
+
+        A delivery needs redelivery when no attempt for it got a success
+        response and none of its attempts is itself a redelivery. Only the 100
+        most recent deliveries are examined.
+        """
+        ...
+
+    async def redeliver(self, delivery_id: int) -> None:
+        """Ask GitHub to send a webhook delivery again."""
+        ...
+
 
 _PAGE_SIZE = 100
 _API_ROOT = "https://api.github.com"
@@ -169,12 +192,22 @@ def _is_not_found(error: RequestFailed) -> bool:
     return error.response.status_code == HTTPStatus.NOT_FOUND
 
 
+def _trailing_number(url: str) -> int:
+    last = url.rsplit("/", 1)[-1]
+    return int(last) if last.isdecimal() else 0
+
+
+def _timestamp(moment: datetime) -> str:
+    return f"{moment.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
+
+
 def _comment(data: dict[str, Any]) -> Comment:
     return Comment(
         id=data["id"],
         body=data["body"] or "",
         updated_at=datetime.fromisoformat(data["updated_at"]),
         author=(data.get("user") or {}).get("login", ""),
+        issue_number=_trailing_number(data.get("issue_url", "")),
     )
 
 
@@ -242,11 +275,7 @@ class AppClient:
         params: Mapping[str, str | int] | None = None,
     ) -> Any:
         """Call ``/repos/<repo><path>`` as the repository's installation."""
-        installation_id = await self._installation_id(repo)
-        if installation_id not in self._clients:
-            auth = self._app.auth.as_installation(installation_id)
-            self._clients[installation_id] = self._app.with_auth(auth)
-        github = self._clients[installation_id]
+        github = self._installation_client(await self._installation_id(repo))
         return await self._call(github, method, f"/repos/{repo}{path}", json=json, params=params)
 
     async def get_role(self, repo: str, user: str) -> Role:
@@ -373,7 +402,7 @@ class AppClient:
         """Return the workflow's dispatched runs created since ``since``, newest first."""
         params: dict[str, str | int] = {
             "event": "workflow_dispatch",
-            "created": f">={since.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            "created": f">={_timestamp(since)}",
             "per_page": _PAGE_SIZE,
         }
         try:
@@ -427,3 +456,85 @@ class AppClient:
         except RequestFailed as error:
             if error.response.status_code != HTTPStatus.CONFLICT:
                 raise
+
+    async def list_repositories(self) -> list[str]:
+        """Return every repository the App is installed on, as ``owner/name``."""
+        found: list[str] = []
+        for installation in await self._pages(self._app, "/app/installations"):
+            installation_id: int = installation["id"]
+            github = self._installation_client(installation_id)
+            for repo in await self._pages(github, "/installation/repositories", "repositories"):
+                name: str = repo["full_name"]
+                self._installations[name.lower()] = installation_id
+                found.append(name)
+        return found
+
+    async def list_recent_bot_comments(self, repo: str, since: datetime) -> list[Comment]:
+        """Return the App's own comments in ``repo`` updated since ``since``."""
+        installation_id = await self._installation_id(repo)
+        items = await self._pages(
+            self._installation_client(installation_id),
+            f"/repos/{repo}/issues/comments",
+            params={"since": _timestamp(since), "sort": "updated", "direction": "desc"},
+        )
+        return [
+            _comment(item)
+            for item in items
+            if (item.get("user") or {}).get("login", "").lower() == self._bot_login
+        ]
+
+    async def list_failed_deliveries(self, since: datetime) -> list[int]:
+        """Return ids of webhook deliveries since ``since`` that still need redelivery."""
+        params = {"per_page": _PAGE_SIZE}
+        deliveries = await self._call(self._app, "GET", "/app/hook/deliveries", params=params)
+        attempts: dict[str, list[dict[str, Any]]] = {}
+        for delivery in deliveries:
+            attempts.setdefault(delivery["guid"], []).append(delivery)
+        failed: list[int] = []
+        for group in attempts.values():
+            settled = any(
+                attempt.get("redelivery")
+                or HTTPStatus.OK <= (attempt.get("status_code") or 0) < HTTPStatus.MULTIPLE_CHOICES
+                for attempt in group
+            )
+            newest = max(group, key=lambda attempt: attempt["delivered_at"])
+            if not settled and datetime.fromisoformat(newest["delivered_at"]) >= since:
+                failed.append(newest["id"])
+        return failed
+
+    async def redeliver(self, delivery_id: int) -> None:
+        """Ask GitHub to send a webhook delivery again."""
+        await self._call(self._app, "POST", f"/app/hook/deliveries/{delivery_id}/attempts")
+
+    def _installation_client(self, installation_id: int) -> GitHub[Any]:
+        if installation_id not in self._clients:
+            auth = self._app.auth.as_installation(installation_id)
+            self._clients[installation_id] = self._app.with_auth(auth)
+        return self._clients[installation_id]
+
+    async def _pages(
+        self,
+        github: GitHub[Any],
+        url: str,
+        key: str | None = None,
+        *,
+        params: Mapping[str, str | int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return every item of a page-numbered listing.
+
+        Args:
+            github: The client to call with.
+            url: The listing's address.
+            key: The field holding the items, when the reply is an object.
+            params: Extra query parameters.
+        """
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            query = {**(params or {}), "per_page": _PAGE_SIZE, "page": page}
+            data = await self._call(github, "GET", url, params=query)
+            batch: list[dict[str, Any]] = data[key] if key else data
+            items += batch
+            if len(batch) < _PAGE_SIZE:
+                return items
+            page += 1

@@ -82,3 +82,10 @@ def test_the_actions_executor_is_selected_and_receives_workflow_runs(github):
     executor = heavy_executor({"REBOT_EXECUTOR_HEAVY": "actions"}, github, sink, BOT)
     assert isinstance(executor, ActionsExecutor)
     assert "/webhook" in routes(build_app(BASE | {"REBOT_EXECUTOR_HEAVY": "actions"}, github))
+
+
+def test_the_recovery_interval_is_a_setting(github):
+    assert build_app(BASE | {"REBOT_RECOVERY_MINUTES": "0"}, github)
+    assert build_app(BASE | {"REBOT_RECOVERY_MINUTES": "2.5"}, github)
+    with pytest.raises(SettingsError, match="REBOT_RECOVERY_MINUTES"):
+        build_app(BASE | {"REBOT_RECOVERY_MINUTES": "often"}, github)

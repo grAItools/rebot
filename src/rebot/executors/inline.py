@@ -1,15 +1,16 @@
 """The inline executor: quick commands answered inside the frontend process."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from rebot.commands import REGISTRY
 from rebot.config import ConfigError, parse_config
-from rebot.executors.base import Ingress
+from rebot.executors.base import Executor, Ingress
 from rebot.frontend.sink import OutcomeSink
-from rebot.frontend.status import MarkerError, comment_header, parse_marker
-from rebot.github import GitHubClient
+from rebot.frontend.status import Marker, MarkerError, comment_header, parse_marker
+from rebot.github import Comment, GitHubClient
 from rebot.models import Job, JobHandle, JobOutcome, JobRef, JobState, OpenJob, Result
 
+NOTHING_TO_CANCEL_MESSAGE = "There is no unfinished job to cancel here."
 RESTART_MESSAGE = "The bot restarted before this command finished. Please run it again."
 
 
@@ -28,10 +29,22 @@ class InlineExecutor:
 
     name = "inline"
 
-    def __init__(self, client: GitHubClient, sink: OutcomeSink) -> None:
-        """Create the executor; it reads through ``client`` and reports to ``sink``."""
+    def __init__(
+        self,
+        client: GitHubClient,
+        sink: OutcomeSink,
+        cancellers: Mapping[str, Executor] | None = None,
+    ) -> None:
+        """Create the executor.
+
+        Args:
+            client: GitHub access, for reading.
+            sink: Where outcomes are reported.
+            cancellers: The executors whose jobs ``cancel`` may stop, by name.
+        """
         self._client = client
         self._sink = sink
+        self._cancellers = dict(cancellers or {})
 
     async def submit(self, job: Job) -> JobHandle:
         """Run ``job``'s command and report its result before returning."""
@@ -83,5 +96,28 @@ class InlineExecutor:
                 lines.append(f"- {header} ({marker.state.name.lower()}, job `{marker.job_id}`)")
         return "Running jobs:\n\n" + "\n".join(lines) if lines else "No jobs are running here."
 
-    async def _cancel(self, job: Job) -> str:  # noqa: ARG002
-        return "`cancel` is not implemented yet."
+    async def _cancel(self, job: Job) -> str:
+        """Stop the named job, or the newest unfinished one on the same issue."""
+        wanted: str | None = job.args.get("job_id")
+        target: tuple[Comment, Marker] | None = None
+        for comment in await self._client.list_bot_comments(job.repo, job.issue_number):
+            try:
+                marker = parse_marker(comment.body)
+            except MarkerError:
+                continue
+            if marker.job_id == job.id or marker.state.is_terminal:
+                continue
+            if wanted is None or marker.job_id.startswith(wanted):
+                target = comment, marker
+        if target is None:
+            return NOTHING_TO_CANCEL_MESSAGE
+        comment, marker = target
+        executor = self._cancellers.get(marker.executor)
+        if executor is None:
+            return f"Job `{marker.job_id}` cannot be cancelled by this deployment."
+        ref = JobRef(job.repo, job.issue_number, comment.id, marker.job_id)
+        handle = JobHandle(marker.executor, marker.run_id, marker.url)
+        opened = OpenJob(ref, marker.state, handle, marker.attempt, comment.updated_at)
+        await executor.cancel(opened)
+        await self._sink.report(ref, JobOutcome(JobState.CANCELLED))
+        return f"Cancelled job `{marker.job_id}`."

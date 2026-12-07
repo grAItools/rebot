@@ -2,7 +2,13 @@ import asyncio
 
 import pytest
 
-from rebot.executors.inline import RESTART_MESSAGE, InlineExecutor, job_ref
+from rebot.executors.inline import (
+    NOTHING_TO_CANCEL_MESSAGE,
+    RESTART_MESSAGE,
+    InlineExecutor,
+    job_ref,
+)
+from rebot.executors.unavailable import UnavailableExecutor
 from rebot.frontend.sink import MISMATCH_MESSAGE, StatusCommentSink
 from rebot.frontend.status import Marker, comment_header, parse_marker, render_comment
 from rebot.github import ConfigFile
@@ -121,17 +127,67 @@ def test_help_lists_every_command_when_the_configuration_is_unusable(sink, ref, 
     assert "- `ask`:" in github.last
 
 
-def test_cancel_is_announced_as_missing(sink, ref, github, job):
-    inline = InlineExecutor(github, sink)
-    cancel = job.model_copy(
-        update={"command": "cancel", "status_comment_id": ref.status_comment_id}
+class Canceller(UnavailableExecutor):
+    """An executor that records what it is asked to cancel."""
+
+    name = "local"
+
+    def __init__(self) -> None:
+        self.cancelled: list[OpenJob] = []
+
+    async def cancel(self, job):
+        self.cancelled.append(job)
+
+
+def cancel_job(job, github, job_id=None):
+    marker = Marker("canceller", 200, JobState.QUEUED, "inline")
+    own = asyncio.run(github.create_comment(job.repo, 7, render_comment("cancel", marker)))
+    return job.model_copy(
+        update={
+            "id": "canceller",
+            "command": "cancel",
+            "args": {"job_id": job_id},
+            "status_comment_id": own,
+        }
     )
-    asyncio.run(inline.submit(cancel))
-    assert "not implemented" in github.last
-    opened = OpenJob(ref, JobState.QUEUED, JobHandle("inline"), 1, job.created_at)
-    asyncio.run(inline.cancel(opened))
+
+
+def test_cancel_stops_the_newest_unfinished_job_and_marks_it_cancelled(sink, ref, github, job):
+    canceller = Canceller()
+    inline = InlineExecutor(github, sink, {"local": canceller})
+    asyncio.run(inline.submit(cancel_job(job, github)))
+    (opened,) = canceller.cancelled
+    assert opened.ref == ref
+    assert parse_marker(github.comments[ref.status_comment_id].body).state is JobState.CANCELLED
+    assert f"Cancelled job `{ref.job_id}`." in github.last
     assert inline.ingress() == {}
+    asyncio.run(inline.cancel(opened))
     assert asyncio.run(inline.active_jobs(job.repo)) == 0
+
+
+def test_cancel_can_name_a_job_by_the_start_of_its_id(sink, ref, github, job):
+    other = Marker("zz-other", 300, JobState.RUNNING, "local")
+    other_id = asyncio.run(github.create_comment(job.repo, 7, render_comment("h", other)))
+    asyncio.run(github.create_comment(job.repo, 7, "not a status comment"))
+    canceller = Canceller()
+    inline = InlineExecutor(github, sink, {"local": canceller})
+    asyncio.run(inline.submit(cancel_job(job, github, job_id=ref.job_id[:3])))
+    assert [opened.ref.job_id for opened in canceller.cancelled] == [ref.job_id]
+    assert parse_marker(github.comments[other_id].body).state is JobState.RUNNING
+
+
+def test_cancel_says_so_when_there_is_nothing_to_cancel(sink, ref, github, job):
+    report(sink, ref, JobState.DONE, result(ref.job_id))
+    inline = InlineExecutor(github, sink, {"local": Canceller()})
+    asyncio.run(inline.submit(cancel_job(job, github)))
+    assert NOTHING_TO_CANCEL_MESSAGE in github.last
+
+
+def test_cancel_refuses_a_job_of_an_executor_it_does_not_know(sink, ref, github, job):
+    inline = InlineExecutor(github, sink)
+    asyncio.run(inline.submit(cancel_job(job, github)))
+    assert "cannot be cancelled" in github.last
+    assert parse_marker(github.comments[ref.status_comment_id].body).state is JobState.QUEUED
 
 
 def test_inline_jobs_open_after_a_restart_are_failed(sink, ref, github):

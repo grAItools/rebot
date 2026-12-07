@@ -63,6 +63,7 @@ without at least the triage role gets a 👎 reaction and no reply.
 | `REBOT_WEBHOOK_SECRET`   | yes      | The App's webhook secret                                           |
 | `REBOT_BOT_NAME`         | yes      | The mention name, without `@`                                      |
 | `REBOT_EXECUTOR_HEAVY`   | no       | `actions`, `local`, or unset: heavy commands are then refused      |
+| `REBOT_RECOVERY_MINUTES` | no       | Minutes between recovery runs; default `10`, `0` turns them off    |
 | `REBOT_JOBS_DIR`         | local    | Directory for per-job files                                        |
 | `REBOT_LOCAL_LAUNCHER`   | no       | Command prefix that runs the worker in a container                 |
 | `REBOT_LOCAL_UNSAFE`     | no       | `1` allows commands that run repository code without a launcher    |

@@ -32,6 +32,9 @@ follows [Semantic Versioning](https://semver.org/).
     dependencies (`deploy/worker-requirements.txt`, `deploy/agent/`).
 - Worker option `--kind`, which refuses a job of another kind than the
     environment was prepared for.
+- Recovery loop: at startup and periodically, open jobs are handed back to
+    their executor and failed webhook deliveries are redelivered.
+- `cancel` stops a running job and marks it cancelled.
 
 ### Changed
 
